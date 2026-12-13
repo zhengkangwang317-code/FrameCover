@@ -1,0 +1,210 @@
+<Window x:Class="FrameCover.Main"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+ Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}" TextOptions.TextFormattingMode="Display" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14"
+ Width="980" Height="780" MinWidth="640" MinHeight="460" Title="FrameCover"
+ WindowStartupLocation="CenterScreen" UseLayoutRounding="True" AllowDrop="True"
+ Drop="DropVideo" PreviewKeyDown="Keys" Closing="CloseWindow" StateChanged="ChangeState">
+ <shell:WindowChrome.WindowChrome>
+  <shell:WindowChrome CaptionHeight="50" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+ </shell:WindowChrome.WindowChrome>
+ <Window.Resources>
+  <Style TargetType="ToolTip">
+   <Setter Property="Background" Value="{DynamicResource Surface}"/>
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="Padding" Value="10,6"/>
+  </Style>
+  <Style TargetType="Path">
+   <Setter Property="Stroke" Value="{Binding RelativeSource={RelativeSource Self},Path=(TextElement.Foreground)}"/>
+   <Setter Property="StrokeThickness" Value="1.55"/>
+   <Setter Property="StrokeLineJoin" Value="Round"/>
+   <Setter Property="StrokeStartLineCap" Value="Round"/>
+   <Setter Property="StrokeEndLineCap" Value="Round"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="HorizontalAlignment" Value="Center"/>
+   <Setter Property="Stretch" Value="Uniform"/>
+   <Setter Property="Width" Value="16"/>
+   <Setter Property="Height" Value="16"/>
+  </Style>
+  <Style TargetType="Button">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="Height" Value="32"/>
+   <Setter Property="MinWidth" Value="32"/>
+   <Setter Property="Padding" Value="7,0"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Tag" Value="8"/>
+   <Setter Property="ToolTipService.InitialShowDelay" Value="400"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Grid x:Name="Body">
+       <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}"/>
+       <Border x:Name="Hover" CornerRadius="{Binding Tag,RelativeSource={RelativeSource TemplatedParent}}"/>
+       <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Grid>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Body" Property="Opacity" Value=".68"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Body" Property="Opacity" Value=".32"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="{DynamicResource Ink}"/>
+   <Setter Property="Foreground" Value="{DynamicResource Surface}"/>
+   <Setter Property="Tag" Value="20"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Height" Value="38"/>
+   <Setter Property="Padding" Value="18,0"/>
+  </Style>
+  <Style TargetType="RadioButton">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Width" Value="46"/>
+   <Setter Property="Height" Value="26"/>
+   <Setter Property="Foreground" Value="{DynamicResource Subtle}"/>
+   <Setter Property="FontSize" Value="12"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="RadioButton">
+      <Border x:Name="Body" Background="Transparent" CornerRadius="7">
+       <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Body" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="Body" Property="Background" Value="{DynamicResource Selected}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+ </Window.Resources>
+ <Border x:Name="Outer" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+  <Grid Margin="18,0">
+   <Grid.RowDefinitions><RowDefinition Height="54"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <Grid Margin="1,0,-11,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <Path Width="22" Height="22" StrokeThickness="1.7" Data="M2 8 V5 Q2 2 5 2 H9 M15 2 H19 Q22 2 22 5 V8 M22 16 V19 Q22 22 19 22 H15 M9 22 H5 Q2 22 2 19 V16 M10 8 L16 12 10 16 Z"/>
+     <TextBlock Text="FrameCover" FontWeight="SemiBold" FontSize="15" Margin="10,0,0,1" VerticalAlignment="Center"/>
+     <TextBlock Text="/" Margin="13,0" FontSize="16" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+    </StackPanel>
+    <TextBlock Grid.Column="1" x:Name="NameText" Text="视频封面" Foreground="{DynamicResource Subtle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="13" Margin="0,0,10,0"/>
+    <StackPanel Grid.Column="2" Orientation="Horizontal" shell:WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center">
+     <StackPanel x:Name="Navigation" Orientation="Horizontal" Visibility="Collapsed">
+      <Button Click="Previous" x:Name="PrevButton" ToolTip="上一个视频   Page Up" IsEnabled="False"><Path Data="M12,2 L5,9 12,16" Width="14" Height="14"/></Button>
+      <Button Click="Next" x:Name="NextButton" ToolTip="下一个视频   Page Down" IsEnabled="False"><Path Data="M5,2 L12,9 5,16" Width="14" Height="14"/></Button>
+      <Border Width="1" Height="16" Background="{DynamicResource Line}" Margin="9,0"/>
+     </StackPanel>
+     <Button Click="Open" x:Name="OpenButton" ToolTip="打开视频   Ctrl+O"><Path Data="M1 7 V4 Q1 2 3 2 H8 L11 5 H18 Q20 5 20 7 M1 7 H22 L19 18 H3 Z" Width="18" Height="18"/></Button>
+     <Button Click="SwitchTheme" x:Name="ThemeButton" Margin="4,0,9,0"><Path x:Name="ThemeIcon" Width="17" Height="17"/></Button>
+     <Border Width="1" Height="16" Background="{DynamicResource Line}" Margin="0,0,7,0"/>
+     <Button Click="Min" Width="38" ToolTip="最小化"><Path Data="M0 1 H11" Width="12" Height="2" StrokeThickness="1"/></Button>
+     <Button Click="Max" Width="38" ToolTip="最大化 / 还原"><Path Data="M1 1 H11 V11 H1Z" Width="11" Height="11" StrokeThickness="1"/></Button>
+     <Button Click="Exit" Width="38" ToolTip="关闭"><Path Data="M1 1 L11 11 M11 1 L1 11" Width="12" Height="12" StrokeThickness="1.2"/></Button>
+    </StackPanel>
+   </Grid>
+   <Grid Grid.Row="1" x:Name="Stage" SizeChanged="ClipRounded" Background="{DynamicResource Canvas}" MouseLeftButtonDown="VideoClick">
+    <Image x:Name="Preview" Stretch="Uniform" RenderOptions.BitmapScalingMode="LowQuality"/>
+    <StackPanel x:Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="540">
+     <Grid x:Name="Illustration" Width="136" Height="85" Margin="0,0,0,22">
+      <Border Background="{DynamicResource Panel}" Width="80" Height="60" CornerRadius="11" BorderThickness="1" BorderBrush="{DynamicResource Line}" RenderTransformOrigin=".5,.5">
+       <Border.RenderTransform><TransformGroup><RotateTransform Angle="-14"/><TranslateTransform X="-17" Y="5"/></TransformGroup></Border.RenderTransform>
+      </Border>
+      <Border Background="{DynamicResource Panel}" Width="80" Height="60" CornerRadius="11" BorderThickness="1" BorderBrush="{DynamicResource Line}" RenderTransformOrigin=".5,.5">
+       <Border.RenderTransform><TransformGroup><RotateTransform Angle="14"/><TranslateTransform X="17" Y="5"/></TransformGroup></Border.RenderTransform>
+      </Border>
+      <Border Width="86" Height="65" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Muted}" BorderThickness="1" CornerRadius="11">
+       <Grid>
+        <Path StrokeThickness="1.7" Stroke="{DynamicResource Subtle}" Width="62" Height="36" Data="M1,34 L19,16 Q22,13 25,16 L34,25 43,17 Q46,14 49,17 L61,29 M45,5 A4,4 0 1 0 37,5 A4,4 0 1 0 45,5"/>
+       </Grid>
+      </Border>
+     </Grid>
+     <TextBlock FontSize="22" FontWeight="SemiBold" TextAlignment="Center" x:Name="EmptyTitle" Text="为视频选一张封面" Margin="0,0,0,10"/>
+     <TextBlock FontSize="14" Foreground="{DynamicResource Subtle}" TextAlignment="Center" x:Name="EmptyText" Text="拖入 MP4 视频，或从电脑中打开" TextWrapping="Wrap"/>
+     <Button Click="Open" x:Name="Choose" Style="{StaticResource Primary}" HorizontalAlignment="Center" Margin="0,23,0,0">
+      <StackPanel Orientation="Horizontal"><Path Data="M1,8 H15 M8,1 V15" Width="14" Height="14" Margin="0,0,9,0"/><TextBlock Text="选择视频"/></StackPanel>
+     </Button>
+    </StackPanel>
+   </Grid>
+   <Grid Grid.Row="2">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid x:Name="Playback" Height="62" Visibility="Collapsed" Margin="1,0">
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" TextElement.FontFamily="Consolas" TextElement.FontSize="14">
+      <TextBlock x:Name="Now" Text="00:00.000" FontWeight="SemiBold"/>
+      <TextBlock x:Name="Total" Text="  /  00:00" Foreground="{DynamicResource Subtle}"/>
+     </StackPanel>
+     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" x:Name="Transport" IsEnabled="False">
+      <Button Click="Back" x:Name="BackButton" ToolTip="后退 10 帧   ←" Width="36"><Path Data="M1 1 V16 M16 1 L5 8.5 16 16Z" StrokeThickness="1.6"/></Button>
+      <Button x:Name="PlayButton" Width="38" Height="38" Margin="10,0" Tag="19" Background="{DynamicResource Panel}" Click="Toggle" ToolTip="播放 / 暂停   空格">
+       <Path x:Name="PlayIcon" Data="M2,0 L17,9 2,18Z" Fill="{DynamicResource Ink}" Margin="2,0,0,0" StrokeThickness="1.1"/>
+      </Button>
+      <Button Click="Forward" x:Name="ForwardButton" ToolTip="前进 10 帧   →" Width="36"><Path Data="M16 1 V16 M1 1 L12 8.5 1 16Z" StrokeThickness="1.6"/></Button>
+     </StackPanel>
+     <Border HorizontalAlignment="Right" x:Name="FrameChoices" Background="{DynamicResource Panel}" CornerRadius="10" Padding="3" VerticalAlignment="Center" ToolTip="设置方向键和前后按钮每次移动的帧数">
+      <StackPanel Orientation="Horizontal">
+       <RadioButton GroupName="FrameStep" Content="1 帧" Tag="1" Checked="ChooseStep"/>
+       <RadioButton GroupName="FrameStep" Content="5 帧" Tag="5" Checked="ChooseStep"/>
+       <RadioButton GroupName="FrameStep" Content="10 帧" Tag="10" Checked="ChooseStep" IsChecked="True"/>
+      </StackPanel>
+     </Border>
+    </Grid>
+    <Grid Grid.Row="1" x:Name="Track" Height="70" Visibility="Collapsed" Background="Transparent" Cursor="Hand" IsEnabled="False" MouseLeftButtonDown="PressTrack" MouseMove="MoveTrack" MouseLeftButtonUp="ReleaseTrack" MouseWheel="Wheel" LostMouseCapture="Lost" SizeChanged="Reposition">
+     <Grid Margin="0,6" SizeChanged="ClipRounded" Background="{DynamicResource Panel}">
+      <UniformGrid Rows="1" x:Name="Film" ClipToBounds="True" IsHitTestVisible="False"/>
+      <Border x:Name="Filled" Width="0" Background="#24000000" HorizontalAlignment="Left"/>
+      <Border CornerRadius="9" BorderBrush="#26000000" BorderThickness="1"/>
+     </Grid>
+     <Grid Width="14" x:Name="Marker" Visibility="Collapsed" HorizontalAlignment="Left" IsHitTestVisible="False">
+      <Grid.RenderTransform><TranslateTransform x:Name="MarkerX"/></Grid.RenderTransform>
+      <Border Background="#5A000000" Width="5" CornerRadius="2"/>
+      <Border Background="White" Width="3" CornerRadius="2"/>
+      <Path Data="M1 1 H13 V6 L7 12 1 6 Z" Fill="White" Stroke="#55000000" StrokeThickness=".8" VerticalAlignment="Top" Width="14" Height="13"/>
+      <Border Height="5" Width="11" VerticalAlignment="Bottom" CornerRadius="2" Background="White"/>
+     </Grid>
+    </Grid>
+    <Grid Grid.Row="2" Margin="0,12,0,17" MinHeight="30">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Button x:Name="Help" Click="HelpClick" ToolTip="键盘快捷键   F1" Foreground="{DynamicResource Subtle}" Margin="-5,0,4,0">
+      <Path Width="18" Height="15" Data="M3 2 H19 Q21 2 21 4 V14 Q21 16 19 16 H3 Q1 16 1 14 V4 Q1 2 3 2Z M5 6 h.5 M9 6 h.5 M13 6 h.5 M17 6 h.5 M5 9 h.5 M9 9 h.5 M13 9 h.5 M17 9 h.5 M7 12 H15" StrokeThickness="1.3"/>
+     </Button>
+     <Popup x:Name="Shortcuts" Placement="Top" PlacementTarget="{Binding ElementName=Help}" AllowsTransparency="True" StaysOpen="False" VerticalOffset="-6">
+      <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="18,14" CornerRadius="12" TextElement.Foreground="{DynamicResource Ink}" TextElement.FontSize="13">
+       <StackPanel>
+        <TextBlock Text="键盘快捷键" FontWeight="SemiBold" Margin="0,0,0,9"/>
+        <Grid>
+         <TextBlock LineHeight="26" Text="打开视频&#10;播放或暂停&#10;按所选帧数移动&#10;微调一帧&#10;跳转一秒&#10;切换视频&#10;设为封面"/>
+         <TextBlock LineHeight="26" TextAlignment="Right" Margin="130,0,0,0" Foreground="{DynamicResource Subtle}" Text="Ctrl + O&#10;空格&#10;←  /  →&#10;Ctrl + ← / →   或滚轮&#10;Shift + ← / →&#10;PgUp  /  PgDn&#10;Enter"/>
+        </Grid>
+       </StackPanel>
+      </Border>
+     </Popup>
+     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+      <TextBlock x:Name="Status" Text="Ctrl + O  打开视频" Foreground="{DynamicResource Subtle}" TextTrimming="CharacterEllipsis" FontSize="13"/>
+      <ProgressBar x:Name="Progress" Height="3" Maximum="1" Margin="0,7,0,0" Visibility="Collapsed" Background="{DynamicResource Panel}" BorderThickness="0" Foreground="{DynamicResource Ink}"/>
+     </StackPanel>
+     <StackPanel Grid.Column="2" x:Name="Actions" Visibility="Collapsed" VerticalAlignment="Center" Orientation="Horizontal">
+      <Button x:Name="Reset" ToolTip="移除内嵌封面，恢复自动取帧" Click="Restore" Foreground="{DynamicResource Subtle}" Margin="0,0,10,0" IsEnabled="False" Padding="10,0">
+       <StackPanel Orientation="Horizontal"><Path Data="M1 1 V7 H7 M1 7 A8 8 0 1 1 3 15" Width="14" Height="14" Margin="0,0,7,0"/><TextBlock Text="恢复自动" FontSize="13"/></StackPanel>
+      </Button>
+      <Button x:Name="SaveButton" Click="Save" Style="{StaticResource Primary}" ToolTip="保存到当前 MP4 并关闭窗口   Enter" IsEnabled="False">
+       <StackPanel Orientation="Horizontal"><TextBlock Text="设为封面"/><Path Data="M15 1 V8 Q15 10 13 10 H1 M6 5 L1 10 6 15" Width="14" Height="14" Margin="11,0,0,0" Opacity=".72"/></StackPanel>
+      </Button>
+     </StackPanel>
+    </Grid>
+   </Grid>
+  </Grid>
+ </Border>
+</Window>
+
+

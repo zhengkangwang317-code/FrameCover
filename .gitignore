@@ -1,0 +1,16 @@
+**/bin/
+**/obj/
+artifacts/
+.vs/
+*.user
+*.suo
+*.part
+*.undo
+*.zip
+*.dll
+*.exe
+Recovery/
+window.txt
+theme.txt
+*.mp4
+!tests/fixtures/*.mp4
