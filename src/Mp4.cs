@@ -26,13 +26,31 @@ static class Mp4
     static InvalidDataException Bad() => new("这个 MP4 的结构暂不支持安全改写，原文件已保留。");
     static uint U32(byte[] a, int at) => BinaryPrimitives.ReadUInt32BigEndian(a.AsSpan(at));
     static void Put(byte[] a, int at, uint v) => BinaryPrimitives.WriteUInt32BigEndian(a.AsSpan(at), v);
-    static List<Box> Boxes(Stream input, long from, long to)
+    // Some exporters leave text whitespace after the final, explicitly sized movie box.
+    // Accept it only at a parsed top-level boundary. Never trim bytes inside a box.
+    const int MaxTrailer = 4096;
+    static bool IsWhitespaceTrailer(Stream input, long position, int count)
+    {
+        input.Position = position;
+        Span<byte> bytes = stackalloc byte[count];
+        input.ReadExactly(bytes);
+        foreach (byte value in bytes)
+            if (value is not (0x20 or 0x09 or 0x0D or 0x0A))
+                return false;
+        return true;
+    }
+    static List<Box> Boxes(Stream input, long from, long to, bool topLevel = false)
     {
         List<Box> list = [];
         var head = new byte[16];
         while (from < to)
         {
-            if (to - from < 8 || list.Count > 100000)
+            if (list.Count > 100000)
+                throw Bad();
+            if (topLevel && list.Count > 0 && list[^1].Id == "moov" && to - from <= MaxTrailer
+                && IsWhitespaceTrailer(input, from, (int)(to - from)))
+                return list;
+            if (to - from < 8)
                 throw Bad();
             input.Position = from;
             input.ReadExactly(head, 0, 8);
@@ -40,6 +58,8 @@ static class Mp4
             int h = 8;
             if (size == 1)
             {
+                if (to - from < 16)
+                    throw Bad();
                 input.ReadExactly(head, 8, 8);
                 size = BinaryPrimitives.ReadInt64BigEndian(head.AsSpan(8));
                 h = 16;
@@ -129,19 +149,19 @@ static class Mp4
         exists = found;
         return edited;
     }
-    static (List<Box> all, Box movie, byte[] meta) Read(FileStream f)
+    static (List<Box> all, Box movie, byte[] meta, byte[] trailer) Read(FileStream f)
     {
-        var boxes = Boxes(f, 0, f.Length);
+        long length = f.Length;
+        var boxes = Boxes(f, 0, length, topLevel: true);
         if (boxes.Count(c => c.Id == "moov") != 1 || !boxes.Any(c => c.Id == "mdat") || !boxes.Any(c => c.Id == "ftyp")
           || boxes.Any(c => c.Id is "moof" or "mfra" or "sidx" or "ssix" or "meta"))
             throw Bad();
         var m = boxes.Single(c => c.Id == "moov");
-        if (m.Size > 128 * 1024 * 1024)
+        if (m.Size > Limit)
             throw Bad();
-        var bytes = new byte[m.Count];
-        f.Position = m.Pos;
-        f.ReadExactly(bytes);
-        return (boxes, m, bytes);
+        long end = boxes[^1].End;
+        byte[] trailer = end == length ? [] : Get(f, end, checked((int)(length - end)));
+        return (boxes, m, Get(f, m.Pos, m.Count), trailer);
     }
     // Build a time map from MP4 sample timestamps. Use presentation order for B-frames.
     // Unusual edit lists and multiple video streams use the decoder's own step fallback.
@@ -414,15 +434,16 @@ static class Mp4
             string id = Identity(f);
             if (f.Length != before.Length || File.GetLastWriteTimeUtc(f.SafeFileHandle) != before.Changed)
                 throw new IOException("文件已被其他程序更改，请重新打开。");
-            var (top, m, old) = Read(f);
+            var (top, m, old, trailer) = Read(f);
             var edited = Rewrite(old, jpeg, out bool found);
             if (jpeg == null && !found)
                 throw new IOException("当前视频没有内嵌封面。");
             if (edited.Length > Limit)
                 throw Bad();
             progress?.Invoke(.15);
-            bool tail = m.End == f.Length;
-            long room = m.Size;
+            bool tail = m.End == f.Length - trailer.Length;
+            // Keep the trailer outside moov, and include it in the original rollback range.
+            long room = m.Size + trailer.Length;
             bool Fits() => room == edited.Length || room >= edited.Length + 8L;
             if (!tail && !Fits())
             {
@@ -442,13 +463,13 @@ static class Mp4
                 if (U32(Get(f, top[^1].Pos, 4), 0) == 0)
                     throw new IOException("末尾的数据块没有明确长度，无法快速保存。原文件未改动。");
             }
-            long end = tail ? checked(m.Pos + edited.Length) : moved ? checked(f.Length + edited.Length) : f.Length;
+            long end = tail ? checked(m.Pos + edited.Length + trailer.Length) : moved ? checked(f.Length + edited.Length) : f.Length;
             var original = room == old.Length ? old : Get(f, m.Pos, (int)room);
             var undo = new Undo(id, f.Length, m.Pos, end, original);
             // Refuse a layout that might touch any media data.
             if (top.Any(b => b.Id == "mdat" && b.Pos < m.Pos + room && b.End > m.Pos))
                 throw Bad();
-            byte[] output = edited;
+            byte[] output = trailer.Length == 0 ? edited : Join(edited, trailer);
             if (!tail && !moved && room > edited.Length)
                 output = Join(edited, Pack("free", new byte[checked((int)(room - edited.Length - 8))]));
             undo.Persist(name);
@@ -480,6 +501,7 @@ static class Mp4
                 progress?.Invoke(.78);
                 var check = Read(f);
                 if (f.Length != end || check.movie.Pos != (moved ? undo.Length : m.Pos) || !check.meta.AsSpan().SequenceEqual(edited)
+                  || !check.trailer.AsSpan().SequenceEqual(trailer)
                   || !check.all.Where(x => x.Id == "mdat").SequenceEqual(top.Where(x => x.Id == "mdat")))
                     throw new IOException("文件索引校验失败。");
                 progress?.Invoke(.98);

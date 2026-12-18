@@ -14,7 +14,8 @@ internal static class WindowCheck
         var root = Path.Combine(AppContext.BaseDirectory, "scratch");
         Directory.CreateDirectory(root);
         var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + ".mp4");
-        File.Copy(Path.Combine(AppContext.BaseDirectory, "fixtures", "tail.mp4"), file);
+        var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "tail.mp4"));
+        File.WriteAllBytes(file, [.. movie, .. Check.Trailer]);
         var w = new Main
         {
             WindowStartupLocation = WindowStartupLocation.Manual,
@@ -56,6 +57,7 @@ internal static class WindowCheck
                 Click(w.SaveButton);
                 await Wait(() => closed);
                 if (!Mp4.HasCover(file)) throw new Exception("Closed without embedded artwork");
+                if (!File.ReadAllBytes(file).AsSpan().EndsWith(Check.Trailer)) throw new Exception("Lost trailing whitespace");
                 Console.WriteLine("Window, themes, frame choices, save and auto-close passed.");
                 File.Delete(file);
                 app.Shutdown(0);

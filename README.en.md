@@ -3,8 +3,8 @@
 <p align="center">Right-click an MP4, pick a frame and press Enter to save the cover.</p>
 
 <p align="center">
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.0/FrameCover-1.3.0-win-x64.zip"><strong>Download for Windows x64 · v1.3.0</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.3.0">Release notes</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.1/FrameCover-1.3.1-win-x64.zip"><strong>Download for Windows x64 · v1.3.1</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.3.1">Release notes</a> &nbsp;·&nbsp;
   <a href="README.md">简体中文</a>
 </p>
 
@@ -21,7 +21,7 @@ FrameCover is a Windows utility for embedding a video frame as MP4 artwork. Scru
 
 ## Install
 
-> **Back up important videos first.** FrameCover writes to the original file. The installer scripts and app are unsigned. Check your download against the [SHA-256 checksums](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.0/SHA256SUMS.txt).
+> **Back up important videos first.** FrameCover writes to the original file. The installer scripts and app are unsigned. Check your download against the [SHA-256 checksums](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.1/SHA256SUMS.txt).
 
 1. Use Windows x64 with the [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0). Extract the entire Windows package and run `Install.cmd`. It prefers `D:\Programs\FrameCover` and otherwise uses the current user's local programs directory.
 2. Setup checks for a matching local libmpv. If absent, it asks before downloading the upstream archive (about 109 MiB) and checks both SHA-256 digests. For offline installation put the [pinned DLL](THIRD-PARTY.md) next to `Install.cmd`. You do not need to install a media player.
@@ -32,7 +32,7 @@ The top toolbar switches themes. F1 shows shortcuts. Space toggles silent playba
 
 ## Before editing
 
-FrameCover updates metadata **in place**. Back up important videos first. The selected frame becomes a JPEG up to 1280 pixels on its longer side in `moov/udta/meta/ilst/covr`. No audio or video re-encoding is involved. The index can move to the end of the file if there is insufficient space, affecting web fast start. Only standard local MP4 layouts are supported. Fragmented files, unusual metadata and indexes over 128 MiB may be rejected. Complex timelines can affect stepping.
+FrameCover updates metadata **in place**. Back up important videos first. The selected frame becomes a JPEG up to 1280 pixels on its longer side in `moov/udta/meta/ilst/covr`. No audio or video re-encoding is involved. The index can move to the end of the file if there is insufficient space, affecting web fast start. Version 1.3.1 preserves up to 4 KiB of ASCII spaces, tabs and line endings following the final explicitly sized movie box. Only standard local MP4 layouts are supported. Fragmented files, unusual metadata and indexes over 128 MiB may be rejected. Complex timelines can affect stepping.
 
 Keep the writable installation folder and its `Recovery` records after an interruption. Reopen the original path using the same installation. Stop editing if recovery refuses the file. The records are not backups. Explorer may need a refresh or a thumbnail provider that reads embedded art, such as [Icaros](https://github.com/Xanashi/Icaros).
 

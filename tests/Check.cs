@@ -28,6 +28,66 @@ static class Check
         return Decoder.Encode(d.At(at).Image);
     }
     static int Find(byte[] b, string s) => b.AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(s)) - 4;
+    internal static readonly byte[] Trailer = System.Text.Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(" \r\n", 7)));
+
+    static void CheckTrailers(string root, string tail, string front, byte[] jpg, byte[] other)
+    {
+        var path = Path.Combine(root, "trailer.mp4");
+        var clean = File.ReadAllBytes(tail);
+        int index = Find(clean, "moov");
+        Assert(index + BinaryPrimitives.ReadInt32BigEndian(clean.AsSpan(index)) == clean.Length, "tail fixture");
+        foreach (byte[] suffix in new byte[][] { Trailer, [0x20], "\t\r\n "u8.ToArray(), Enumerable.Repeat((byte)32, 4096).ToArray() })
+        {
+            File.WriteAllBytes(path, [.. clean, .. suffix]);
+            Assert(!Mp4.HasCover(path), "read trailer");
+            foreach (var cover in new byte[]?[] { jpg, other, jpg, null })
+            {
+                var before = Hash(path);
+                bool injected = false;
+                try
+                {
+                    Mp4.Save(path, Stamp.Read(path), cover, p =>
+                    {
+                        if (p != .98) return;
+                        injected = true;
+                        throw new IOException("Test rollback after verification");
+                    });
+                }
+                catch (IOException) when (injected) { }
+                Assert(injected && before.SequenceEqual(Hash(path)) && !Mp4.Interrupted(path), "exact trailer rollback");
+                Assert(!Mp4.Save(path, Stamp.Read(path), cover), "no index relocation");
+                byte[] bytes = File.ReadAllBytes(path);
+                Assert(bytes.AsSpan(0, index).SequenceEqual(clean.AsSpan(0, index)), "all bytes before moov unchanged");
+                int end = index + BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(index));
+                Assert(bytes.AsSpan(end).SequenceEqual(suffix), "preserved trailer outside moov");
+                Assert(Mp4.HasCover(path) == (cover != null), "read back artwork");
+                if (cover != null) Assert(bytes.AsSpan().IndexOf(cover) >= 0, "JPEG round trip");
+            }
+            Assert(Frame(path, 6.2).SequenceEqual(jpg), "decode after removal");
+        }
+        void Reject(byte[] invalid, string label)
+        {
+            File.WriteAllBytes(path, invalid);
+            try { Mp4.HasCover(path); throw new Exception("Unexpected read: " + label); }
+            catch (InvalidDataException) { }
+            try { Mp4.Save(path, Stamp.Read(path), jpg); throw new Exception("Unexpected write: " + label); }
+            catch (InvalidDataException) { }
+            Assert(File.ReadAllBytes(path).SequenceEqual(invalid) && !Mp4.Interrupted(path), label);
+        }
+        Reject([.. clean, .. Trailer, 0], "NUL after whitespace");
+        Reject([.. clean, .. Trailer, 0x41, .. Trailer], "embedded text");
+        Reject([.. clean, .. Enumerable.Repeat((byte)32, 4097)], "oversize trailer");
+        Reject([.. clean, 0, 0, 0, 1, .. "free"u8], "truncated extended header");
+        Reject([.. clean, 0, 0, 0, 8, .. "moof"u8], "fragments");
+        Reject([.. clean, .. clean.AsSpan(index), .. Trailer], "duplicate movie");
+        Reject([.. File.ReadAllBytes(front), .. Trailer], "whitespace after media data");
+        byte[] nested = [.. clean, .. Trailer];
+        BinaryPrimitives.WriteInt32BigEndian(nested.AsSpan(index), nested.Length - index);
+        Reject(nested, "whitespace inside movie");
+        BinaryPrimitives.WriteInt32BigEndian(nested.AsSpan(index), 0);
+        Reject(nested, "unbounded movie with invalid child");
+        Console.WriteLine("Whitespace: round trips, rollback, 4 KiB limit and unsafe layouts passed.");
+    }
     static void Large(string source, string target)
     {
         var b = File.ReadAllBytes(source);
@@ -42,6 +102,7 @@ static class Check
         f.Write(ext);
         f.Position = i + skip;
         f.Write(b.AsSpan(i));
+        f.Write(Trailer);
     }
     [STAThread]
     static void Main(string[] args)
@@ -61,20 +122,23 @@ static class Check
         var other = Frame(tail, 1.3);
         if (args.Length == 1 && args[0] != "large")
         {
-            if (args[0] == "stop")
+            bool withTrailer = args[0].EndsWith("-trailer", StringComparison.Ordinal);
+            byte[] original = withTrailer ? [.. File.ReadAllBytes(tail), .. Trailer] : File.ReadAllBytes(front);
+            if (args[0] == "stop" || args[0] == "stop-trailer")
             {
-                File.Copy(front, f, true);
+                File.WriteAllBytes(f, original);
                 Mp4.Save(f, Stamp.Read(f), jpg, p => { if (p == .78) Environment.Exit(42); });
             }
             else
             {
                 Assert(Mp4.Interrupted(f), "interrupt record");
                 Mp4.Recover(f);
-                Assert(Hash(f).SequenceEqual(Hash(front)), "interrupted recovery");
+                Assert(Hash(f).SequenceEqual(SHA256.HashData(original)), "interrupted recovery");
                 Console.WriteLine("Interrupted write recovered, SHA-256 identical.");
             }
             return;
         }
+        CheckTrailers(root, tail, front, jpg, other);
         foreach (var src in Directory.GetFiles(fixtures, "*.mp4"))
         {
             var sample = Path.Combine(root, "试验 clip.mp4");

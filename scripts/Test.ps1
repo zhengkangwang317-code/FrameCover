@@ -11,10 +11,12 @@ Copy-Item -LiteralPath $LibMpv -Destination (Join-Path $bin 'libmpv-2.dll') -For
 $exe = Join-Path $bin 'Checks.exe'
 if ($Large) { & $exe large } else { & $exe }
 if ($LASTEXITCODE) { throw 'Regression checks failed.' }
-& $exe stop
-if ($LASTEXITCODE -ne 42) { throw 'The interruption was not reached.' }
-& $exe recover
-if ($LASTEXITCODE) { throw 'Recovery failed.' }
+foreach ($scenario in '', '-trailer') {
+    & $exe "stop$scenario"
+    if ($LASTEXITCODE -ne 42) { throw 'The interruption was not reached.' }
+    & $exe "recover$scenario"
+    if ($LASTEXITCODE) { throw 'Recovery failed.' }
+}
 & $exe ui
 if ($LASTEXITCODE) { throw 'UI regression failed.' }
 Write-Host 'All checks passed.'
