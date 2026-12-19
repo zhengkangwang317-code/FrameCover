@@ -1,10 +1,10 @@
 <h1 align="center">FrameCover</h1>
 
-<p align="center">Set MP4 and WMV covers or remux fragmented MP4 and TS videos without re-encoding.</p>
+<p align="center">Set MP4, MKV and WMV covers or remux fragmented MP4 and TS videos without re-encoding.</p>
 
 <p align="center">
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.6.0/FrameCover-1.6.0-win-x64.zip"><strong>Download for Windows x64 · v1.6.0</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.6.0">Release notes</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.8.0/FrameCover-1.8.0-win-x64.zip"><strong>Download for Windows x64 · v1.8.0</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.8.0">Release notes</a> &nbsp;·&nbsp;
   <a href="README.md">简体中文</a>
 </p>
 
@@ -15,22 +15,28 @@
   </picture>
 </p>
 
-FrameCover is a Windows utility for embedding a video frame as MP4 or WMV artwork. Scrub the filmstrip, then move by **1, 5 or 10 frames** with the arrow keys. It updates regular MP4 and sufficiently padded WMV headers in place without re-encoding. The editor closes after verification and leaves your default player unchanged. The UI is in Simplified Chinese.
+FrameCover is a Windows utility for embedding a video frame as MP4, MKV or WMV artwork. Scrub the filmstrip, then move by **1, 5 or 10 frames** with the arrow keys. It edits regular MP4, MKV and sufficiently padded WMV files in place without re-encoding. The editor closes after verification and leaves your default player unchanged. The UI is in Simplified Chinese.
 
 [Dark mode](docs/dark.png) · [Light mode](docs/light.png) · [Test notes](docs/TESTS.md) · [Changelog](CHANGELOG.md)
 
 ## Install
 
-> **Back up important videos first.** FrameCover edits regular MP4 and WMV files directly. [Remuxing](#remuxing) a fragmented MP4 or TS creates a new MP4 and **sends the original to the Recycle Bin after verification by default**. Clear **覆盖原文件** to keep both files. The installer scripts and app are unsigned. Check your download against the [SHA-256 checksums](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.6.0/SHA256SUMS.txt).
+Version 1.8.0 adds native MKV cover editing and preserves [keyed MP4 metadata](#before-editing).
+
+> **Back up important videos first.** FrameCover edits regular MP4, MKV and WMV files directly. [Remuxing](#remuxing) a fragmented MP4, TS or supported `mdta` file with the overwrite option enabled creates a new MP4 and **sends the original to the Recycle Bin after verification by default**. Clear **覆盖原文件** to keep both files. The installer scripts and app are unsigned. Check your download against the [SHA-256 checksums](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.8.0/SHA256SUMS.txt).
 
 1. Use Windows x64 with the [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0). Extract the entire Windows package and run `Install.cmd`. It prefers `D:\Programs\FrameCover` and otherwise uses the current user's local programs directory.
 2. Setup checks for a matching local libmpv. If absent, it asks before downloading the upstream archive (about 109 MiB) and checks both SHA-256 digests. If FFmpeg and FFprobe are missing, setup also asks to download their archive (about 114 MiB). For offline installation place the [pinned DLL and both executables](THIRD-PARTY.md) next to `Install.cmd`. You do not need to install a media player.
-3. Right-click an MP4 or WMV and choose **设置视频封面**. On Windows 11 try “Show more options”. You can also drop a file onto the window or press Ctrl+O.
+3. Right-click an MP4, MKV or WMV and choose **设置视频封面**. On Windows 11 try “Show more options”. You can also drop a file onto the window or press Ctrl+O.
 4. Scrub the filmstrip. Releasing the mouse keeps the last frame previewed during the drag. A quick click without a decoded preview seeks to the chosen time. Pause and press Enter to save and close. For fragmented MP4 or TS, check the **覆盖原文件** setting first. Failed writes keep the window open. **恢复自动** removes embedded artwork after confirmation and leaves the editor open. This cannot bring back replaced artwork.
 
-The top toolbar switches themes. F1 shows shortcuts. Space toggles silent playback. Arrow keys move by 1, 5 or 10 frames (default 10). Ctrl+arrows or the mouse wheel over the strip move one frame. Shift+arrows move one second. Page Up and Page Down browse MP4, WMV and TS files in the folder.
+The top toolbar switches themes. F1 shows shortcuts. Space toggles silent playback. Arrow keys move by 1, 5 or 10 frames (default 10). Ctrl+arrows or the mouse wheel over the strip move one frame. Shift+arrows move one second. Page Up and Page Down browse MP4, MKV, WMV and TS files in the folder.
 
 ## Before editing
+
+**MP4 with keyed metadata** keeps the original `mdta` box intact at movie level. The JPEG cover is stored separately under `moov/udta/meta/ilst/covr`. The editor verifies the original key and value bytes after saving. Supported file-level metadata and layouts without safe index growth can use verified stream-copy remuxing. Clear **覆盖原文件** to keep the source. If a capacity issue only becomes apparent after encoding the cover, the editor offers to save a separate MP4. Invalid key tables, ambiguous binary artwork, locks and pending recovery records stop the operation.
+
+**MKV files** store the selected JPEG as a native `cover.jpg` attachment. The editor updates the seek table and reuses or relocates the attachment area without moving media clusters. It preserves the original format, subtitles, chapters and other attachments. Use **恢复自动** to remove the current cover. Keep the original path and the installation directory’s `Recovery` records after an interruption. Unsupported layouts include unknown lengths, ambiguous cover sets and insufficient index space. The attachment area is limited to 64 MiB and artwork to 8 MiB. Enable MKV and embedded covers in Icaros for Explorer thumbnails.
 
 **WMV files** store the selected JPEG in the ASF `WM/Picture` attribute. If the header needs more space, FrameCover asks before creating a full temporary copy in the same folder. Declining leaves the file unchanged. The output is verified before replacement and reserves 256 KiB of padding. Encrypted files, ambiguous artwork and unsupported index layouts are rejected. To see embedded art in Explorer, enable WMV and cover art in Icaros.
 
@@ -42,7 +48,7 @@ Run `Uninstall.cmd` in the installed folder to remove the app and its shell entr
 
 ## Remuxing
 
-FrameCover uses the [pinned FFmpeg and FFprobe tools](THIRD-PARTY.md) for TS and fragmented MP4. In 1.6.0, leave **覆盖原文件** checked and press Enter to recycle the original after verification. The new MP4 takes the original MP4 name or the TS name with an MP4 extension. If a separate MP4 exists, choose another name. Clear the checkbox to keep the original and export a separate MP4. Press Esc to cancel. If the volume does not support safe recycling or temporary hard links, both files are retained.
+FrameCover uses the [pinned FFmpeg and FFprobe tools](THIRD-PARTY.md) for TS, fragmented MP4 and certain keyed MP4 layouts. Leave **覆盖原文件** checked and press Enter to recycle the original after verification. The new MP4 takes the original MP4 name or the TS name with an MP4 extension. If a separate MP4 exists, choose another name. Clear the checkbox to keep the original and export a separate MP4. Press Esc to cancel. If the volume does not support safe recycling or temporary hard links, both files are retained.
 
 Export requires space for a complete MP4. Compatible audio and video streams are copied without re-encoding. FrameCover checks the program layout, streams, packet counts, MP4 structure and JPEG cover before publishing the output. Fragmented MP4 also gets a per-stream payload hash check. Only one video track and zero or more supported audio tracks are accepted. TS must be single-program. Separate subtitles, data streams, encrypted packets and unsupported layouts stop the export.
 

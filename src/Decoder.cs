@@ -37,7 +37,7 @@ sealed unsafe class Decoder : IDisposable
     {
         if (!File.Exists(Path.Combine(AppContext.BaseDirectory, lib)))
             throw new DllNotFoundException(lib);
-        string format = VideoFile.IsTs(path) ? "mpegts" : VideoFile.IsWmv(path) ? "asf" : "mov";
+        string format = VideoFile.IsMkv(path) ? "matroska" : VideoFile.IsTs(path) ? "mpegts" : VideoFile.IsWmv(path) ? "asf" : "mov";
         frameMap = new(() => format == "mov" ? Mp4.FrameMap(path) : null);
         ctx = mpv_create();
         if (ctx == 0)
@@ -48,6 +48,12 @@ sealed unsafe class Decoder : IDisposable
             {
                 var kv = entry.Split('=', 2);
                 mpv_set_option_string(ctx, kv[0], kv[1]);
+            }
+            if (format == "matroska")
+            {
+                mpv_set_option_string(ctx, "ordered-chapters", "no");
+                mpv_set_option_string(ctx, "sid", "no");
+                mpv_set_option_string(ctx, "embeddedfonts", "no");
             }
             if (tiny)
                 mpv_set_option_string(ctx, "vf", "lavfi=[scale=w=176:h=100:force_original_aspect_ratio=decrease]");
@@ -98,7 +104,7 @@ sealed unsafe class Decoder : IDisposable
             if (id == 21)
                 return;
             if (id == 7 || id == 1)
-                throw new Exception("无法解码此文件。请确认它是完整的 MP4、WMV 或 TS 视频。");
+                throw new Exception("无法解码此文件。请确认它是完整的 MP4、MKV、WMV 或 TS 视频。");
         }
         throw new Exception("读取超时，请重试或选择其他视频。");
     }

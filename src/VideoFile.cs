@@ -9,20 +9,26 @@ static class VideoFile
 {
     public static bool IsWmv(string path) => Path.GetExtension(path).Equals(".wmv", StringComparison.OrdinalIgnoreCase);
     public static bool IsTs(string path) => Path.GetExtension(path).Equals(".ts", StringComparison.OrdinalIgnoreCase);
-    public static bool Supported(string path) => IsTs(path) || IsWmv(path) || Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
-    public static bool NeedsRemux(string path)
+    public static bool IsMkv(string path) => Path.GetExtension(path).Equals(".mkv", StringComparison.OrdinalIgnoreCase);
+    public static bool Supported(string path) => IsTs(path) || IsWmv(path) || IsMkv(path) || Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
+    public static bool NeedsRemux(string path) => NeedsRemux(path, out _);
+    public static bool NeedsRemux(string path, out bool mdtaFallback)
     {
-        if (IsWmv(path)) return false;
+        mdtaFallback = false;
+        if (IsWmv(path) || IsMkv(path)) return false;
         if (!IsTs(path))
         {
             using var f = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            if (!Mp4.IsFragmented(f)) return false;
+            var info = Mp4.InspectRemux(f);
+            if (!info.Required) return false;
+            mdtaFallback = !info.Fragmented;
         }
         Remux.CheckSource(path);
         return true;
     }
     public static bool HasCover(string path)
     {
+        if (IsMkv(path)) return Mkv.HasCover(path);
         if (!IsTs(path)) return IsWmv(path) ? Wmv.HasCover(path) : Mp4.HasCover(path);
         Remux.CheckSource(path);
         return false;
@@ -30,7 +36,8 @@ static class VideoFile
     public static void Recover(string path)
     {
         if (IsTs(path)) throw new IOException("TS 原文件不参与改写，请保留现有恢复记录。");
-        if (IsWmv(path)) Wmv.Recover(path);
+        if (IsMkv(path)) Mkv.Recover(path);
+        else if (IsWmv(path)) Wmv.Recover(path);
         else Mp4.Recover(path);
     }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int eventId, int flags, string file, IntPtr unused);
@@ -76,7 +83,7 @@ static class VideoFile
         if (!Get(f, pos, expected.Length).AsSpan().SequenceEqual(expected))
             throw new IOException("封面数据校验失败。");
     }
-    internal static FileStream Locked(string path, string extension, bool readOnly = false)
+    internal static FileStream Locked(string path, string extension, bool readOnly = false, bool shareReaders = false)
     {
         var flags = File.GetAttributes(path);
         if ((flags & (FileAttributes.ReadOnly | FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Encrypted)) != 0)
@@ -85,6 +92,8 @@ static class VideoFile
             throw new InvalidDataException("视频格式不匹配。");
         try
         {
+            if (readOnly && shareReaders && extension == ".mp4")
+                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (IsTs(path) || readOnly)
                 return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 65536, FileOptions.SequentialScan);
             return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.RandomAccess);

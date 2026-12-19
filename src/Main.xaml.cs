@@ -16,17 +16,17 @@ public partial class Main : Window
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool SetDllDirectory(string dir);
     int frameStep = 10;
-    bool remux;
+    bool remux, mdtaFallback;
     string? sourceId;
     string Hint => remux
-        ? (VideoFile.IsTs(file) ? "TS → MP4" : "分片 MP4 → 普通 MP4") +
+        ? (VideoFile.IsTs(file) ? "TS → MP4" : mdtaFallback ? "mdta · 无损转封装" : "分片 MP4 → 普通 MP4") +
           (Overwrite.IsChecked == true ? "  ·  校验后原文件移入回收站" : "  ·  保留原文件，另存 MP4")
         : $"← →  移动 {frameStep} 帧     ·     Ctrl + ← →  微调 1 帧";
     void ShowSaveMode()
     {
         Overwrite.Visibility = remux ? Visibility.Visible : Visibility.Collapsed;
         Reset.Visibility = remux ? Visibility.Collapsed : Visibility.Visible;
-        SaveLabel.Text = remux ? (Overwrite.IsChecked == true ? "转为 MP4" : "另存 MP4") : "设为封面";
+        SaveLabel.Text = remux ? (Overwrite.IsChecked == true ? (mdtaFallback ? "转封装" : "转为 MP4") : "另存 MP4") : "设为封面";
         SaveButton.ToolTip = remux ? Hint + "   Enter" : "保存到当前视频并关闭窗口   Enter";
     }
     void OverwriteChanged(object s, RoutedEventArgs e)
@@ -206,7 +206,7 @@ public partial class Main : Window
         if (saving || loading)
             return;
         Pause();
-        var dlg = new OpenFileDialog { Filter = "支持的视频|*.mp4;*.wmv;*.ts|MP4 视频|*.mp4|WMV 视频|*.wmv|MPEG-TS 视频|*.ts", Title = "选择要设置封面的视频", CheckFileExists = true };
+        var dlg = new OpenFileDialog { Filter = "支持的视频|*.mp4;*.mkv;*.wmv;*.ts|MP4 视频|*.mp4|Matroska 视频|*.mkv|WMV 视频|*.wmv|MPEG-TS 视频|*.ts", Title = "选择要设置封面的视频", CheckFileExists = true };
         if (dlg.ShowDialog(this) == true)
             _ = LoadVideo(dlg.FileName);
     }
@@ -263,7 +263,7 @@ public partial class Main : Window
             return;
         if (!File.Exists(path) || !VideoFile.Supported(path))
         {
-            Info("请选择本地 MP4、WMV 或 TS 视频。");
+            Info("请选择本地 MP4、MKV、WMV 或 TS 视频。");
             return;
         }
         bool keepFilm = at.HasValue && file.Equals(path, StringComparison.OrdinalIgnoreCase) && Film.Children.Count > 0
@@ -282,6 +282,7 @@ public partial class Main : Window
         file = path;
         bool ts = VideoFile.IsTs(path);
         remux = false;
+        mdtaFallback = false;
         sourceId = null;
         ShowSaveMode();
         NameText.Text = Path.GetFileName(path);
@@ -338,10 +339,10 @@ public partial class Main : Window
                 return;
             var result = await Task.Run(() =>
             {
-                bool convert = VideoFile.NeedsRemux(path);
+                bool convert = VideoFile.NeedsRemux(path, out bool fallback);
                 bool has = !convert && VideoFile.HasCover(path);
                 string? id = null;
-                if (convert)
+                if (!VideoFile.IsWmv(path))
                 {
                     using var input = File.OpenRead(path);
                     id = VideoFile.Identity(input);
@@ -350,7 +351,7 @@ public partial class Main : Window
                 try
                 {
                     var frame = at.HasValue ? player.At(at.Value) : player.Capture();
-                    return (player, frame, has, convert, id);
+                    return (player, frame, has, convert, id, fallback);
                 }
                 catch { player.Dispose(); throw; }
             });
@@ -361,6 +362,7 @@ public partial class Main : Window
             }
             decoder = result.player;
             remux = result.convert;
+            mdtaFallback = result.fallback;
             sourceId = result.id;
             ShowSaveMode();
             duration = decoder.Duration;
@@ -383,7 +385,7 @@ public partial class Main : Window
             SetEditor(false);
             EmptyTitle.Text = "无法打开视频";
             EmptyText.Text = err is DllNotFoundException ? "缺少 libmpv-2.dll，请重新运行安装程序。" : err.Message;
-            Info("请尝试其他 MP4、WMV 或 TS 文件。");
+            Info("请尝试其他 MP4、MKV、WMV 或 TS 文件。");
         }
         finally { loading = false; Controls(); }
     }
@@ -708,13 +710,14 @@ public partial class Main : Window
             if (dialog.ShowDialog(this) != true) return;
             output = dialog.FileName;
         }
-        if (remux)
+        void BeginRemux()
         {
             export = new CancellationTokenSource();
             SaveButton.Visibility = Visibility.Collapsed;
             CancelExport.Visibility = Visibility.Visible;
             CancelExport.IsEnabled = true;
         }
+        if (remux) BeginRemux();
         saving = true;
         Controls();
         Info(remux ? "正在检查音视频轨道…" : "正在快速保存…");
@@ -757,9 +760,32 @@ public partial class Main : Window
                         "扩展 WMV 文件头", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
                     return expanding;
                 }
-                if (remux) notice = Remux.Save(path, output, before, jpg!, ProgressChanged, export!.Token, overwrite, expectedId: sourceId);
+                void Export() => notice = Remux.Save(path, output, before, jpg!, ProgressChanged, export!.Token, overwrite, expectedId: sourceId);
+                if (remux) Export();
+                else if (VideoFile.IsMkv(path)) Mkv.Save(path, before, jpg, ProgressChanged, sourceId);
                 else if (VideoFile.IsWmv(path)) saved = Wmv.Save(path, before, jpg, ConfirmGrowth, ProgressChanged);
-                else moved = Mp4.Save(path, before, jpg, ProgressChanged);
+                else
+                {
+                    try { moved = Mp4.Save(path, before, jpg, ProgressChanged, sourceId); }
+                    catch (Mp4.MdtaRemuxRequired) when (!remove)
+                    {
+                        // Only a pre-write capacity failure can reach here. The
+                        // normal save UI did not offer a recycle checkbox.
+                        output = Remux.OutputName(path);
+                        saved = Dispatcher.Invoke(() =>
+                        {
+                            if (MessageBox.Show(this, "索引空间不足，无法快速保存。是否无损转封装并另存为带封面的 MP4？原文件会保留。",
+                                "另存 MP4", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return false;
+                            remux = mdtaFallback = true;
+                            Overwrite.IsChecked = false;
+                            ShowSaveMode();
+                            BeginRemux();
+                            Info("正在检查音视频轨道…");
+                            return true;
+                        });
+                        if (saved) { last = -1; Export(); }
+                    }
+                }
             });
             closeAfterSave = saved && !remove;
             if (notice != null) MessageBox.Show(this, notice, "已另存 MP4", MessageBoxButton.OK, MessageBoxImage.Warning);

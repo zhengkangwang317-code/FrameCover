@@ -199,6 +199,46 @@ static partial class Check
         var jpg = Frame(tail, 6.2);
         var other = Frame(tail, 1.3);
         var wmv = Path.Combine(fixtures, "sample.wmv");
+        if (args.Length == 1 && args[0] == "mdta-thumb")
+        {
+            MdtaThumbnail(root);
+            return;
+        }
+        if (args.Length == 1 && args[0] is "stop-mdta" or "recover-mdta")
+        {
+            InterruptMdta(root, jpg, args[0] == "stop-mdta");
+            return;
+        }
+        if (args.Length == 1 && args[0] is "ui-mdta" or "ui-mdta-fallback")
+        {
+            WindowCheck.Run([], mdta: true, fallback: args[0] == "ui-mdta-fallback");
+            return;
+        }
+        if (args.Length == 0 || args[0] is "large" or "mdta")
+        {
+            CheckMdta(root, jpg, other);
+            if (args.Contains("mdta")) return;
+        }
+        if (args.Length == 1 && args[0] == "mkv-thumb")
+        {
+            MakeThumbnailProbe(root);
+            return;
+        }
+        if (args.Length == 1 && args[0] is "stop-mkv" or "recover-mkv" or "stop-mkv-tail" or "recover-mkv-tail")
+        {
+            InterruptMkv(root, jpg, other, args[0].StartsWith("stop"), args[0].EndsWith("tail"));
+            return;
+        }
+        if (args.Length == 1 && args[0] == "ui-mkv")
+        {
+            WindowCheck.Run([], mkv: true);
+            return;
+        }
+        if (args.Length == 0 || args[0] is "large" or "mkv")
+        {
+            CheckMkv(root, jpg, other);
+            if (args.Contains("mkv")) return;
+        }
         if (args.Length == 1 && args[0] is "ui-ts" or "ui-fragment")
         {
             WindowCheck.Run([], ts: args[0] == "ui-ts", fragment: args[0] == "ui-fragment");

@@ -8,14 +8,27 @@ namespace FrameCover;
 // Compiled only into the regression runner. Never open user files here.
 internal static class WindowCheck
 {
-    public static void Run(byte[] trailer, bool front = false, bool wmv = false, bool ts = false, bool fragment = false)
+    public static void Run(byte[] trailer, bool front = false, bool wmv = false, bool ts = false, bool fragment = false, bool mkv = false,
+        bool mdta = false, bool fallback = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var root = Path.Combine(AppContext.BaseDirectory, "scratch");
         Directory.CreateDirectory(root);
-        var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + (ts ? ".TS" : wmv ? ".WMV" : ".mp4"));
+        var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + (ts ? ".TS" : mkv ? ".MKV" : wmv ? ".WMV" : ".mp4"));
         var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", ts ? "dual.ts" : wmv ? "sample.wmv" : front ? "front.mp4" : "tail.mp4"));
         File.WriteAllBytes(file, front ? [.. movie, .. Check.Free, .. trailer] : [.. movie, .. trailer]);
+        if (mdta)
+        {
+            Check.MakeMdta(file, fallback ? "open" : "tail");
+            movie = File.ReadAllBytes(file);
+        }
+        if (mkv)
+        {
+            Check.MakeMkv(file);
+            byte[] jpeg;
+            using (var d = new Decoder(file)) jpeg = Decoder.Encode(d.At(1.5).Image);
+            Mkv.Save(file, Stamp.Read(file), jpeg);
+        }
         if (fragment)
         {
             Check.MakeFragment(Path.Combine(AppContext.BaseDirectory, "fixtures", "dual.ts"), file);
@@ -53,10 +66,11 @@ internal static class WindowCheck
                 // Exercise the same loader as opening from Explorer.
                 await w.OpenForTest(file);
                 await Wait(() => w.SaveButton.IsEnabled);
-                if (w.Overwrite.IsVisible != (ts || fragment)) throw new Exception("Unexpected overwrite control");
-                if (ts || fragment)
+                if (mkv && (!w.Reset.IsEnabled || w.SaveLabel.Text != "设为封面")) throw new Exception("MKV actions");
+                if (w.Overwrite.IsVisible != (ts || fragment || fallback)) throw new Exception("Unexpected overwrite control");
+                if (ts || fragment || fallback)
                 {
-                    if (w.Reset.IsVisible || w.Overwrite.IsChecked != true || w.SaveLabel.Text != "转为 MP4")
+                    if (w.Reset.IsVisible || w.Overwrite.IsChecked != true || w.SaveLabel.Text != (fallback ? "转封装" : "转为 MP4"))
                         throw new Exception("Default remux actions");
                     w.UpdateLayout();
                     var toggle = w.Overwrite.TranslatePoint(new Point(), w.Playback);
@@ -82,7 +96,7 @@ internal static class WindowCheck
                 }
                 Click(w.SaveButton);
                 await Wait(() => closed);
-                if (ts || fragment)
+                if (ts || fragment || fallback)
                 {
                     if (!File.ReadAllBytes(file).SequenceEqual(movie)) throw new Exception("Source modified");
                     File.Delete(file);

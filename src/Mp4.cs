@@ -13,7 +13,7 @@ record Stamp(long Length, DateTime Changed)
         return new(f.Length, f.LastWriteTimeUtc);
     }
 }
-static class Mp4
+static partial class Mp4
 {
     record struct Box(long Pos, long Size, string Id, int Header)
     {
@@ -111,8 +111,13 @@ static class Mp4
         return raw;
     }
     static byte[] Raw(byte[] b, Box x) => b.AsSpan(x.At, x.Count).ToArray();
-    static byte[] Rewrite(byte[] b, byte[]? jpeg, out bool exists, bool inspectFragments = false)
+    static byte[] Rewrite(byte[] b, byte[]? jpeg, out bool exists, bool inspectFragments = false, byte[]? importMdta = null)
     {
+        var mdta = Metadata(b);
+        if (importMdta != null && (mdta.Raw != null || mdta.MovieMeta)) throw Bad();
+        // Keep indexed keys and values together. Give the original mdta box
+        // its own movie-level slot and reserve udta/meta for iTunes artwork.
+        byte[]? movieMetadata = mdta.Nested ? mdta.Raw : importMdta;
         bool found = false;
         byte[] Visit(Box? parent, int level)
         {
@@ -126,6 +131,11 @@ static class Mp4
                 (c.Id == "mvex" && !(inspectFragments && level == 0))))
                 throw Bad();
             var match = items.FindIndex(c => c.Id == target);
+            if (level == 1 && mdta.Nested)
+            {
+                items.RemoveAt(match);
+                match = -1;
+            }
             if (level == 2)
             {
                 var handler = items.FirstOrDefault(c => c.Id == "hdlr");
@@ -159,6 +169,8 @@ static class Mp4
             }
             if (match < 0 && child != null)
                 parts.Add(child);
+            if (level == 0 && movieMetadata != null)
+                parts.Add(movieMetadata);
             return Pack(names[level], parts.ToArray());
         }
         var root = Boxes(new MemoryStream(b, false), 0, b.Length).Single();
@@ -168,9 +180,9 @@ static class Mp4
     }
     // This check only enables the separate remux path. Read/Save still refuse
     // every fragmented layout for in-place updates.
-    internal static bool IsFragmented(FileStream f)
+    internal static bool IsFragmented(FileStream f) => IsFragmented(f, Boxes(f, 0, f.Length, topLevel: true));
+    static bool IsFragmented(FileStream f, List<Box> boxes)
     {
-        var boxes = Boxes(f, 0, f.Length, topLevel: true);
         if (!boxes.Any(b => b.Id == "moof")) return false;
         if (boxes.Count(b => b.Id == "moov") != 1 || boxes.Count(b => b.Id == "ftyp") != 1 ||
             boxes.Any(b => b.Id is "meta" or "pssh" or "uuid")) throw Bad();
@@ -180,7 +192,8 @@ static class Mp4
         var root = Boxes(new MemoryStream(meta, false), 0, meta.Length).Single();
         var children = Children(meta, root);
         if (children.Count(b => b.Id == "mvex") != 1 || !children.Any(b => b.Id == "trak") ||
-            children.Any(b => b.Id is "pssh" or "uuid" or "meta")) throw Bad();
+            children.Any(b => b.Id is "pssh" or "uuid") ||
+            (children.Any(b => b.Id == "meta") && Metadata(meta).Raw == null)) throw Bad();
         Rewrite(meta, null, out _, inspectFragments: true);
         bool needsMedia = false;
         foreach (var box in boxes)
@@ -437,7 +450,13 @@ static class Mp4
         if (!fresh.AsSpan(0, 8).SequenceEqual(old.AsSpan(0, 8)))
             Write(f, pos, fresh.AsSpan(0, 8));
     }
-    public static bool Save(string path, Stamp before, byte[]? jpeg, Action<double>? progress = null)
+    public static bool Save(string path, Stamp before, byte[]? jpeg, Action<double>? progress = null, string? expectedId = null)
+        => SaveCore(path, before, jpeg, progress, expectedId, null);
+
+    internal static void SaveRemuxed(string path, byte[] jpeg, byte[]? mdta)
+        => SaveCore(path, Stamp.Read(path), jpeg, null, null, mdta);
+
+    static bool SaveCore(string path, Stamp before, byte[]? jpeg, Action<double>? progress, string? expectedId, byte[]? importMdta)
     {
         string name = RecordPath(path);
         bool moved;
@@ -446,14 +465,18 @@ static class Mp4
             if (File.Exists(name))
                 throw new IOException("检测到上次中断的保存记录，请重新打开此文件。");
             string id = Identity(f);
-            if (f.Length != before.Length || File.GetLastWriteTimeUtc(f.SafeFileHandle) != before.Changed)
+            if ((expectedId != null && id != expectedId) || f.Length != before.Length || File.GetLastWriteTimeUtc(f.SafeFileHandle) != before.Changed)
                 throw new IOException("文件已被其他程序更改，请重新打开。");
             var (top, m, old, trailer) = Read(f);
-            var edited = Rewrite(old, jpeg, out bool found);
+            var originalMdta = importMdta ?? Metadata(old).Raw;
+            var edited = Rewrite(old, jpeg, out bool found, importMdta: importMdta);
             if (jpeg == null && !found)
                 throw new IOException("当前视频没有内嵌封面。");
             if (edited.Length > Limit)
+            {
+                if (jpeg != null && originalMdta != null && importMdta == null) throw new MdtaRemuxRequired();
                 throw Bad();
+            }
             progress?.Invoke(.15);
             long contentEnd = f.Length - trailer.Length;
             bool tail = m.End == contentEnd;
@@ -476,7 +499,11 @@ static class Mp4
             {
                 room = m.Size;
                 if (U32(Get(f, top[^1].Pos, 4), 0) == 0)
+                {
+                    if (jpeg != null && originalMdta != null && top[^1].Id == "mdat" && importMdta == null)
+                        throw new MdtaRemuxRequired();
                     throw new IOException("末尾的数据块没有明确长度，无法快速保存。原文件未改动。");
+                }
             }
             long end = tail ? checked(m.Pos + edited.Length + trailer.Length) : moved ? checked(f.Length + edited.Length) : f.Length;
             var original = room == old.Length ? old : Get(f, m.Pos, (int)room);
@@ -519,6 +546,9 @@ static class Mp4
                   || !check.trailer.AsSpan().SequenceEqual(trailer)
                   || !check.all.Where(x => x.Id == "mdat").SequenceEqual(top.Where(x => x.Id == "mdat")))
                     throw new IOException("文件索引校验失败。");
+                if (originalMdta != null && (!originalMdta.AsSpan().SequenceEqual(Metadata(check.meta).Raw) ||
+                    !Rewrite(check.meta, jpeg, out bool has).AsSpan().SequenceEqual(check.meta) || has != (jpeg != null)))
+                    throw new IOException("原有 mdta 元数据或封面校验失败。");
                 progress?.Invoke(.98);
                 File.Delete(name);
             }

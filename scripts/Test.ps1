@@ -16,7 +16,7 @@ foreach ($tool in 'ffmpeg.exe','ffprobe.exe') {
 $exe = Join-Path $bin 'Checks.exe'
 if ($Large) { & $exe large } else { & $exe }
 if ($LASTEXITCODE) { throw 'Regression checks failed.' }
-foreach ($scenario in '', '-trailer', '-zeros', '-free', '-media', '-wmv') {
+foreach ($scenario in '', '-trailer', '-zeros', '-free', '-media', '-wmv', '-mkv', '-mkv-tail', '-mdta') {
     & $exe "stop$scenario"
     if ($LASTEXITCODE -ne 42) { throw 'The interruption was not reached.' }
     & $exe "recover$scenario"
@@ -30,9 +30,15 @@ if ($LASTEXITCODE) { throw 'UI zero padding regression failed.' }
 if ($LASTEXITCODE) { throw 'UI front index regression failed.' }
 & $exe ui-wmv
 if ($LASTEXITCODE) { throw 'UI WMV regression failed.' }
+& $exe ui-mkv
+if ($LASTEXITCODE) { throw 'UI MKV regression failed.' }
 & $exe ui-ts
 if ($LASTEXITCODE) { throw 'UI TS regression failed.' }
 & $exe ui-fragment
 if ($LASTEXITCODE) { throw 'UI fragmented MP4 regression failed.' }
+& $exe ui-mdta
+if ($LASTEXITCODE) { throw 'UI mdta regression failed.' }
+& $exe ui-mdta-fallback
+if ($LASTEXITCODE) { throw 'UI mdta remux regression failed.' }
 Write-Host 'All checks passed.'
 

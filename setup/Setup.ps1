@@ -18,7 +18,7 @@ $base = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
 if ($base -notmatch '^[A-Za-z]:\\.+') { throw '请使用本地独立安装目录。' }
 $app = Join-Path $base 'FrameCover.exe'
 $marker = Join-Path $base 'FrameCover.install'
-$keys = foreach ($ext in '.mp4','.wmv','.ts') { "HKCU:\Software\Classes\SystemFileAssociations\$ext\shell\FrameCover" }
+$keys = foreach ($ext in '.mp4','.mkv','.wmv','.ts') { "HKCU:\Software\Classes\SystemFileAssociations\$ext\shell\FrameCover" }
 $command = '"' + $app + '" "%1"'
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) '视频封面.lnk'
 $ws = New-Object -ComObject WScript.Shell

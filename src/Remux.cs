@@ -65,8 +65,8 @@ internal static class Remux
         }
     }
 
-    // Feed a single, exclusively locked handle to both passes. Never let a tool
-    // resolve user input as a URL, playlist, command line, or external reference.
+    // TS and fragments use one exclusively locked pipe. A non-fragmented
+    // file may need backward seeks. The source remains locked against writes.
     static string Run(string name, string[] args, FileStream? source, int size, Action<double> progress, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -78,7 +78,7 @@ internal static class Remux
         };
         start.Environment.Remove("FFREPORT");
         foreach (var arg in args) start.ArgumentList.Add(arg);
-        using var child = Process.Start(start) ?? throw new IOException("无法启动 TS 转封装组件。");
+        using var child = Process.Start(start) ?? throw new IOException("无法启动转封装组件。");
         void Stop()
         {
             try { if (!child.HasExited) child.Kill(); }
@@ -170,9 +170,10 @@ internal static class Remux
         output = Path.GetFullPath(output);
         CheckOutput(output);
         bool ts = IsTs(path);
-        using var source = Locked(path, ts ? ".ts" : ".mp4", readOnly: true);
-        string id = Identity(source);
+        using var exclusive = Locked(path, ts ? ".ts" : ".mp4", readOnly: true);
+        string id = Identity(exclusive);
         if (expectedId != null && expectedId != id) throw new IOException("文件已被替换，请重新打开。");
+        var source = exclusive;
         void CheckSourceStamp()
         {
             if (source.Length != before.Length || File.GetLastWriteTimeUtc(source.SafeFileHandle) != before.Changed ||
@@ -180,24 +181,46 @@ internal static class Remux
                 throw new IOException("文件状态已改变或有待恢复记录，请重新打开。");
         }
         CheckSourceStamp();
-        if (!ts && !Mp4.IsFragmented(source)) throw new InvalidDataException("只允许转封装 TS 和分片 MP4。");
+        var info = ts ? default : Mp4.InspectRemux(source, forSave: true);
+        bool seekable = !ts && !info.Fragmented;
+        if (seekable)
+        {
+            if (info.Mdta == null) throw new InvalidDataException("仅允许转封装 TS、分片 MP4 或已核验的 mdta 视频。");
+            if (path.StartsWith(@"\\") || path.AsSpan(2).Contains(':'))
+                throw new IOException("请使用本地 MP4 视频。");
+            exclusive.Dispose();
+        }
+        using var shared = seekable ? Locked(path, ".mp4", readOnly: true, shareReaders: true) : null;
+        if (shared != null)
+        {
+            source = shared;
+            CheckSourceStamp();
+            var reopened = Mp4.InspectRemux(source, forSave: true);
+            if (reopened.Fragmented || !info.Mdta.AsSpan().SequenceEqual(reopened.Mdta)) throw Mismatch();
+        }
         int size = ts ? PacketSize(source) : 0;
-        string[] input = ts ? ["-f", "mpegts"] : ["-f", "mov", "-enable_drefs", "0"];
+        string[] input = ts ? ["-f", "mpegts"] : ["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"];
+        string[] read = ["-protocol_whitelist", seekable ? "file" : "pipe", .. input, "-i", seekable ? "file:" + path : "pipe:0"];
+        var pipe = seekable ? null : source;
+        // Preserve the original binary mdta box separately, without duplicating
+        // its text fields as generated iTunes tags.
+        string[] tags = info.Mdta == null ? [] : ["-map_metadata:g", "-1", "-fflags", "+bitexact"];
         string[] hashes = ts ? [] : ["-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "sha256", "pipe:1"];
-        var original = Tracks(Run("ffprobe", [.. Probe, "-protocol_whitelist", "pipe", .. input, "-i", "pipe:0"],
-            source, size, p => progress(p * .30), token), false);
+        var original = Tracks(Run("ffprobe", [.. Probe, .. read],
+            pipe, size, p => progress(p * .30), token), false);
+        if (seekable) progress(.30);
         string temp = Path.Combine(Path.GetDirectoryName(output)!, ".framecover-" + Guid.NewGuid().ToString("N") + ".part.mp4");
         string outputId;
         Stamp after;
         try
         {
             string payload = Run("ffmpeg", ["-nostdin", "-n", "-v", "error", "-xerror", "-abort_on", "empty_output+empty_output_stream",
-                "-protocol_whitelist", "pipe", "-err_detect", "explode", .. input, "-i", "pipe:0",
-                "-map", "0", "-c", "copy", "-f", "mp4", temp, .. hashes], source, size, p => progress(.30 + .58 * p), token);
+                "-err_detect", "explode", .. read,
+                "-map", "0", "-c", "copy", .. tags, "-f", "mp4", temp, .. hashes], pipe, size, p => progress(.30 + .58 * p), token);
             token.ThrowIfCancellationRequested();
             progress(.90);
             token.ThrowIfCancellationRequested();
-            Mp4.Save(temp, Stamp.Read(temp), jpeg);
+            Mp4.SaveRemuxed(temp, jpeg, info.Mdta);
             using var verified = File.Open(temp, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             Identity(verified);
             after = Stamp.Read(temp);
