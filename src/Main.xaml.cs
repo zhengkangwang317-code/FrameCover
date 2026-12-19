@@ -16,7 +16,16 @@ public partial class Main : Window
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool SetDllDirectory(string dir);
     int frameStep = 10;
-    string Hint => $"← →  移动 {frameStep} 帧     ·     Ctrl + ← →  微调 1 帧";
+    string Hint => VideoFile.IsTs(file)
+        ? $"保留原 TS  ·  输出  {Path.GetFileNameWithoutExtension(file)}.mp4"
+        : $"← →  移动 {frameStep} 帧     ·     Ctrl + ← →  微调 1 帧";
+    CancellationTokenSource? export;
+    void CancelTs(object s, RoutedEventArgs e)
+    {
+        export?.Cancel();
+        CancelExport.IsEnabled = false;
+        Info("正在取消导出…");
+    }
     bool light;
     static readonly string themeFile = Path.Combine(AppContext.BaseDirectory, "theme.txt");
     void SetTheme(bool useLight)
@@ -180,7 +189,7 @@ public partial class Main : Window
         if (saving || loading)
             return;
         Pause();
-        var dlg = new OpenFileDialog { Filter = "支持的视频|*.mp4;*.wmv|MP4 视频|*.mp4|WMV 视频|*.wmv", Title = "选择要设置封面的视频", CheckFileExists = true };
+        var dlg = new OpenFileDialog { Filter = "支持的视频|*.mp4;*.wmv;*.ts|MP4 视频|*.mp4|WMV 视频|*.wmv|MPEG-TS 视频|*.ts", Title = "选择要设置封面的视频", CheckFileExists = true };
         if (dlg.ShowDialog(this) == true)
             _ = LoadVideo(dlg.FileName);
     }
@@ -237,7 +246,7 @@ public partial class Main : Window
             return;
         if (!File.Exists(path) || !VideoFile.Supported(path))
         {
-            Info("请选择本地 MP4 或 WMV 视频。");
+            Info("请选择本地 MP4、WMV 或 TS 视频。");
             return;
         }
         bool keepFilm = at.HasValue && file.Equals(path, StringComparison.OrdinalIgnoreCase) && Film.Children.Count > 0
@@ -254,6 +263,10 @@ public partial class Main : Window
         }
         path = Path.GetFullPath(path);
         file = path;
+        bool ts = VideoFile.IsTs(path);
+        SaveLabel.Text = ts ? "另存 MP4" : "设为封面";
+        SaveButton.ToolTip = ts ? "无损转封装并设置封面，保留原 TS   Enter" : "保存到当前视频并关闭窗口   Enter";
+        Reset.Visibility = ts ? Visibility.Collapsed : Visibility.Visible;
         NameText.Text = Path.GetFileName(path);
         NameText.ToolTip = path;
         Title = NameText.Text + " · FrameCover";
@@ -280,6 +293,7 @@ public partial class Main : Window
         {
             if (VideoFile.Interrupted(path))
             {
+                if (ts) throw new IOException("检测到待处理的恢复记录，未对 TS 执行写入。");
                 if (MessageBox.Show(this, "上一次保存没有完成。是否用恢复记录还原保存前的封面和索引？", "恢复视频索引", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) != MessageBoxResult.Yes)
                     throw new IOException("已保留恢复记录。请重新打开此文件以恢复。");
                 Info("正在恢复原索引…");
@@ -342,7 +356,7 @@ public partial class Main : Window
             SetEditor(false);
             EmptyTitle.Text = "无法打开视频";
             EmptyText.Text = err is DllNotFoundException ? "缺少 libmpv-2.dll，请重新运行安装程序。" : err.Message;
-            Info("请尝试其他 MP4 或 WMV 文件。");
+            Info("请尝试其他 MP4、WMV 或 TS 文件。");
         }
         finally { loading = false; Controls(); }
     }
@@ -590,6 +604,12 @@ public partial class Main : Window
             e.Handled = true;
             return;
         }
+        if (export != null && e.Key == Key.Escape)
+        {
+            CancelTs(s, e);
+            e.Handled = true;
+            return;
+        }
         if (saving || loading || e.IsRepeat && e.Key != Key.Left && e.Key != Key.Right)
             return;
         switch (e.Key)
@@ -643,9 +663,32 @@ public partial class Main : Window
         var pick = shot;
         var before = stamp;
         string path = file;
+        bool ts = VideoFile.IsTs(path);
+        if (ts && remove) return;
+        string output = Path.ChangeExtension(path, ".mp4");
+        if (ts && (File.Exists(output) || Directory.Exists(output)))
+        {
+            Info("同名 MP4 已存在，请选择其他文件名。");
+            var dialog = new SaveFileDialog
+            {
+                Title = "选择新的 MP4 文件名（不覆盖已有文件）",
+                FileName = Path.GetFileNameWithoutExtension(path) + " (1).mp4",
+                InitialDirectory = Path.GetDirectoryName(path),
+                DefaultExt = ".mp4", Filter = "MP4 视频|*.mp4", OverwritePrompt = false
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            output = dialog.FileName;
+        }
+        if (ts)
+        {
+            export = new CancellationTokenSource();
+            SaveButton.Visibility = Visibility.Collapsed;
+            CancelExport.Visibility = Visibility.Visible;
+            CancelExport.IsEnabled = true;
+        }
         saving = true;
         Controls();
-        Info("正在快速保存…");
+        Info(ts ? "正在检查 TS 音视频轨道…" : "正在快速保存…");
         Progress.Value = 0;
         Progress.Visibility = Visibility.Visible;
         string done = "";
@@ -663,7 +706,8 @@ public partial class Main : Window
                     if (p - last < .012)
                         return;
                     last = p;
-                    string label = expanding ? (p < .54 ? "正在扩展 WMV 文件头并复制视频…" : "正在校验音视频数据…")
+                    string label = ts ? (p < .3 ? "正在检查 TS 音视频轨道…" : p < .89 ? "正在无损转封装…" : "正在校验轨道和封面…")
+                        : expanding ? (p < .54 ? "正在扩展 WMV 文件头并复制视频…" : "正在校验音视频数据…")
                         : p < .35 ? "正在准备索引…" : p < .78 ? "正在写入封面…" : "正在核对封面…";
                     _ = Dispatcher.InvokeAsync(() => { if (saving) { Progress.Value = p; Info(label); } });
                 }
@@ -674,14 +718,25 @@ public partial class Main : Window
                         "扩展 WMV 文件头", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
                     return expanding;
                 }
-                if (VideoFile.IsWmv(path)) saved = Wmv.Save(path, before, jpg, ConfirmGrowth, ProgressChanged);
+                if (ts) TsExport.Save(path, output, before, jpg!, ProgressChanged, export!.Token);
+                else if (VideoFile.IsWmv(path)) saved = Wmv.Save(path, before, jpg, ConfirmGrowth, ProgressChanged);
                 else moved = Mp4.Save(path, before, jpg, ProgressChanged);
             });
             closeAfterSave = saved && !remove;
             done = saved ? "已恢复自动缩略图" + (moved ? "  ·  索引已移至片尾" : "") : "封面未保存";
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "未能保存封面", MessageBoxButton.OK, MessageBoxImage.Warning); done = "封面未保存"; }
-        finally { saving = false; Progress.Visibility = Visibility.Collapsed; Controls(); }
+        catch (OperationCanceledException) when (ts) { done = "已取消导出，原 TS 已保留"; }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, ts ? "未能导出 MP4" : "未能保存封面", MessageBoxButton.OK, MessageBoxImage.Warning); done = "封面未保存"; }
+        finally
+        {
+            export?.Dispose();
+            export = null;
+            CancelExport.Visibility = Visibility.Collapsed;
+            SaveButton.Visibility = Visibility.Visible;
+            saving = false;
+            Progress.Visibility = Visibility.Collapsed;
+            Controls();
+        }
         if (closeAfterSave)
         {
             // Close only after verifying the write and releasing the file.

@@ -16,3 +16,5 @@ theme.txt
 !tests/fixtures/*.mp4
 *.wmv
 !tests/fixtures/*.wmv
+*.ts
+!tests/fixtures/*.ts

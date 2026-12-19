@@ -14,6 +14,14 @@ The Windows package excludes libmpv. The installer accepts a pinned local DLL or
 
 mpv defaults to GPL-2.0-or-later. Do not assume this binary is an LGPL-only build. The hashes identify the files. Before redistributing a bundled build, verify the build flags, dependencies, notices, license compatibility and corresponding source including build scripts. Do not redistribute an installed folder as the release package.
 
+## FFmpeg and FFprobe for TS export
+
+The installer verifies the [Windows x64 essentials build from Gyan, FFmpeg 9.1](https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip) before extraction. It also accepts matching local executables alongside the installation script or in a directory specified by `-FFmpegDirectory`. The FrameCover package does not redistribute these binaries. See the [upstream release](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) and [FFmpeg licensing information](https://ffmpeg.org/legal.html).
+
+- Archive SHA-256 `b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`
+- ffmpeg.exe SHA-256 `ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07`
+- ffprobe.exe SHA-256 `df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08`
+
 ## Runtime and Explorer
 
 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) for Windows x64 is installed separately. [Icaros](https://github.com/Xanashi/Icaros) is an optional Explorer thumbnail provider. Neither is shipped here. No other player is required.

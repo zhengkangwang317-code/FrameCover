@@ -1,0 +1,195 @@
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using static FrameCover.VideoFile;
+namespace FrameCover;
+
+// A TS is always read-only here. Only publish a new MP4 after every stream
+// and the embedded JPEG have passed verification.
+internal static class TsExport
+{
+    static InvalidDataException InvalidTs() => new("请选择完整、未加密的 MPEG-TS 视频。原文件未改动。");
+    static InvalidDataException Mismatch() => new("转封装前后的音视频轨道或数据包数量不一致，已停止导出。");
+    static string Tool(string name)
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, name + ".exe");
+        if (!File.Exists(path)) throw new IOException("TS 导出需要 FFmpeg 和 FFprobe。请重新运行安装程序并安装 TS 组件。");
+        return path;
+    }
+
+    static int PacketSize(FileStream file)
+    {
+        if (file.Length < 5 * 188) throw InvalidTs();
+        var data = Get(file, 0, (int)Math.Min(4096, file.Length));
+        foreach (int size in new[] { 188, 192, 204 })
+        {
+            if (file.Length % size != 0 || file.Length < 5 * size) continue;
+            bool match = true;
+            for (int p = size == 192 ? 4 : 0; p + 4 <= data.Length; p += size)
+                if (data[p] != 0x47) { match = false; break; }
+            if (match) return size;
+        }
+        throw InvalidTs();
+    }
+    internal static void CheckSource(string path)
+    {
+        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        PacketSize(f);
+        Tool("ffmpeg");
+        Tool("ffprobe");
+    }
+    static void Feed(FileStream file, Stream pipe, int size, bool validate, Action<double> progress, CancellationToken token)
+    {
+        file.Position = 0;
+        byte[] block = new byte[size * 2048];
+        while (file.Position < file.Length)
+        {
+            token.ThrowIfCancellationRequested();
+            int n = (int)Math.Min(block.Length, file.Length - file.Position);
+            file.ReadExactly(block, 0, n);
+            if (validate)
+            {
+                for (int i = size == 192 ? 4 : 0; i < n; i += size)
+                {
+                    // Reject loss of sync, transport errors, scrambling and invalid adaptation fields.
+                    if (block[i] != 0x47 || (block[i + 1] & 0x80) != 0 || (block[i + 3] & 0xc0) != 0
+                        || (block[i + 3] & 0x30) == 0 || ((block[i + 3] & 0x20) != 0 && block[i + 4] > 183))
+                        throw InvalidTs();
+                }
+            }
+            pipe.Write(block, 0, n);
+            progress((double)file.Position / file.Length);
+        }
+    }
+
+    // Feed a single, exclusively locked handle to both passes. Never let a tool
+    // resolve user input as a URL, playlist, command line, or external reference.
+    static string Run(string name, string[] args, FileStream? source, int size, Action<double> progress, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var start = new ProcessStartInfo(Tool(name))
+        {
+            WorkingDirectory = AppContext.BaseDirectory,
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        start.Environment.Remove("FFREPORT");
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var child = Process.Start(start) ?? throw new IOException("无法启动 TS 转封装组件。");
+        void Stop()
+        {
+            try { if (!child.HasExited) child.Kill(); }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+        }
+        using var cancellation = token.Register(Stop);
+        var output = child.StandardOutput.ReadToEndAsync();
+        var errors = child.StandardError.ReadToEndAsync();
+        try
+        {
+            if (source != null) Feed(source, child.StandardInput.BaseStream, size, name == "ffprobe", progress, token);
+            child.StandardInput.Close();
+            child.WaitForExit();
+            token.ThrowIfCancellationRequested();
+            if (child.ExitCode != 0 || errors.GetAwaiter().GetResult().Trim().Length != 0)
+                throw new IOException(name == "ffprobe" ? "轨道校验失败，请确认视频完整且未加密。"
+                    : "无法无损转封装。请检查轨道兼容性、时间戳和可用磁盘空间。");
+            return output.GetAwaiter().GetResult();
+        }
+        catch (IOException) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
+        finally
+        {
+            Stop();
+            child.WaitForExit();
+        }
+    }
+
+    sealed record Track(string Type, string Codec, string Width, string Height, string Rate, string Channels, long Packets);
+    static Track[] Tracks(string json, bool mp4)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!mp4 && root.TryGetProperty("programs", out var programs) && programs.GetArrayLength() > 1)
+            throw new InvalidDataException("这个 TS 包含多个节目，无法安全合并到同一个 MP4。");
+        var result = new List<Track>();
+        int covers = 0;
+        if (!root.TryGetProperty("streams", out var streams)) throw InvalidTs();
+        foreach (var stream in streams.EnumerateArray())
+        {
+            string Value(string field) => stream.TryGetProperty(field, out var v) ? v.ToString() : "";
+            string type = Value("codec_type"), codec = Value("codec_name");
+            if (stream.TryGetProperty("disposition", out var flags) && flags.TryGetProperty("attached_pic", out var attached)
+                && attached.GetInt32() != 0)
+            {
+                if (!mp4 || codec != "mjpeg") throw Mismatch();
+                covers++;
+                continue;
+            }
+            if (type is not ("audio" or "video"))
+                throw new InvalidDataException("检测到字幕、附件或数据轨。为避免丢失内容，已停止导出。");
+            if (type == "video" ? codec is not ("h264" or "hevc" or "mpeg2video" or "mpeg4" or "av1")
+                : codec is not ("aac" or "mp3" or "ac3" or "eac3" or "opus"))
+                throw new InvalidDataException($"暂不支持将 {codec} 轨道无损封装为 MP4。不会丢弃轨道或重新编码。");
+            if (!long.TryParse(Value("nb_read_packets"), out long packets) || packets < 1) throw Mismatch();
+            result.Add(new(type, codec, Value("width"), Value("height"), Value("sample_rate"), Value("channels"), packets));
+        }
+        if (result.Count(t => t.Type == "video") != 1)
+            throw new InvalidDataException("仅支持包含一条视频轨和零条或多条音轨的 TS。");
+        if (mp4 && covers != 1) throw Mismatch();
+        return result.ToArray();
+    }
+    static readonly string[] Probe = [
+        "-v", "error", "-count_packets", "-show_entries",
+        "program=program_id:stream=codec_type,codec_name,width,height,sample_rate,channels,nb_read_packets:stream_disposition=attached_pic",
+        "-of", "json", "-err_detect", "explode"
+    ];
+    static void CheckOutput(string path)
+    {
+        if (!Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path).Contains(':')
+            || File.Exists(path) || Directory.Exists(path) || Interrupted(path))
+            throw new IOException("请选择一个尚不存在且没有待恢复记录的 MP4 文件名。");
+    }
+    internal static void Save(string path, string output, Stamp before, byte[] jpeg, Action<double> progress, CancellationToken token)
+    {
+        path = Path.GetFullPath(path);
+        output = Path.GetFullPath(output);
+        CheckOutput(output);
+        using var source = Locked(path, ".ts");
+        string id = Identity(source);
+        void CheckSourceStamp()
+        {
+            if (source.Length != before.Length || File.GetLastWriteTimeUtc(source.SafeFileHandle) != before.Changed ||
+                Identity(source) != id || Interrupted(path))
+                throw new IOException("文件状态已改变或有待恢复记录，请重新打开。");
+        }
+        CheckSourceStamp();
+        int size = PacketSize(source);
+        var original = Tracks(Run("ffprobe", [.. Probe, "-protocol_whitelist", "pipe", "-f", "mpegts", "-i", "pipe:0"],
+            source, size, p => progress(p * .30), token), false);
+        string temp = Path.Combine(Path.GetDirectoryName(output)!, ".framecover-" + Guid.NewGuid().ToString("N") + ".part.mp4");
+        try
+        {
+            Run("ffmpeg", ["-nostdin", "-n", "-v", "error", "-xerror", "-abort_on", "empty_output+empty_output_stream",
+                "-protocol_whitelist", "pipe", "-err_detect", "explode", "-f", "mpegts", "-i", "pipe:0",
+                "-map", "0", "-c", "copy", "-f", "mp4", temp], source, size, p => progress(.30 + .58 * p), token);
+            token.ThrowIfCancellationRequested();
+            progress(.90);
+            token.ThrowIfCancellationRequested();
+            Mp4.Save(temp, Stamp.Read(temp), jpeg);
+            if (!Mp4.HasCover(temp)) throw Mismatch();
+            var check = Tracks(Run("ffprobe", [.. Probe, "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0",
+                "-ignore_editlist", "1", "-i", temp], null, 0, progress, token), true);
+            if (!original.SequenceEqual(check)) throw Mismatch();
+            progress(.99);
+            CheckSourceStamp();
+            CheckOutput(output);
+            token.ThrowIfCancellationRequested();
+            File.Move(temp, output, overwrite: false);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+        Refresh(output);
+    }
+}

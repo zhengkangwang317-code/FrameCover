@@ -1,10 +1,10 @@
 <h1 align="center">FrameCover</h1>
 
-<p align="center">右键 MP4 或 WMV，拖动选帧，按 Enter 保存封面。</p>
+<p align="center">右键 MP4、WMV 设置封面，或将 TS 无损转封装为带封面的 MP4。</p>
 
 <p align="center">
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.4.0/FrameCover-1.4.0-win-x64.zip"><strong>下载 Windows x64 版 · v1.4.0</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.4.0">发行说明</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.5.0/FrameCover-1.5.0-win-x64.zip"><strong>下载 Windows x64 版 · v1.5.0</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.5.0">发行说明</a> &nbsp;·&nbsp;
   <a href="README.en.md">English</a>
 </p>
 
@@ -21,12 +21,14 @@ FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用
 
 ## 开始使用
 
-> **请先备份重要视频。** 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.4.0/SHA256SUMS.txt) 核对下载文件。
+编辑 MP4 或 WMV 时可直接更新原文件。处理 [TS 视频](#ts-视频导出)时会生成新的 MP4，保留原 TS。
+
+> **请先备份重要视频。** MP4 和 WMV 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.5.0/SHA256SUMS.txt) 核对下载文件。
 
 需要 Windows x64 和 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)。当前界面为简体中文，预览静音。无需安装独立播放器。
 
-1. 完整解压 `FrameCover-1.4.0-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
-2. 安装器会检查本机是否有匹配的解码库。没有时，会先征求许可，再从上游下载约 109 MiB 的压缩包并校验。离线安装可先把[指定版本](THIRD-PARTY.md)的 `libmpv-2.dll` 放在 `Install.cmd` 旁。
+1. 完整解压 `FrameCover-1.5.0-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
+2. 安装器会检查本机是否有匹配的解码库。没有时，会先征求许可，再从上游下载约 109 MiB 的压缩包并校验。离线安装可先把[指定版本](THIRD-PARTY.md)的 `libmpv-2.dll`、`ffmpeg.exe` 和 `ffprobe.exe` 放在 `Install.cmd` 旁。缺少后两个组件时，安装器还会询问是否下载约 114 MiB 的 FFmpeg 压缩包。
 3. 在资源管理器里右键本地 MP4 或 WMV，选择 **设置视频封面**。也可从开始菜单打开「视频封面」，拖入文件。部分 Windows 11 系统需要展开「显示更多选项」。
 4. 拖动下方时间轴，松手保留已显示的画面。第一次解码完成前快速点按会定位到所点位置。暂停后点击 **设为封面**。若写入失败，窗口保留并提示原因。
 
@@ -41,7 +43,7 @@ FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用
 | 后退或前进 | ← 或 →，可选 1、5、10 帧，初始为 10 帧 |
 | 微调一帧 | Ctrl + ← / →，或在时间轴滚动滚轮 |
 | 移动一秒 | Shift + ← / → |
-| 同目录上一个或下一个 MP4 或 WMV | Page Up / Page Down |
+| 同目录上一个或下一个 MP4、WMV 或 TS | Page Up / Page Down |
 | 保存并关闭、取消 | Enter、Esc |
 
 ## 封面存在哪里
@@ -66,9 +68,19 @@ FrameCover 将选中的画面保存为 JPEG，最长边不超过 1280 像素。�
 - 加密、直播流、不明确的多张图片、结构异常和部分特殊索引暂不支持。部分 WMV 的寻址与倒退速度取决于解码器和关键帧间隔。
 - 资源管理器可用 Icaros 显示内嵌封面，需启用 `.wmv` 和封面选项。安装器会添加右键菜单和快捷方式，保留你的默认播放器和缩略图设置。
 
+## TS 视频导出
+
+1. 安装 1.5.0 时按提示获取 [FFmpeg 和 FFprobe](THIRD-PARTY.md)。离线安装可将指定版本的两个程序放在安装脚本旁，或用 `-FFmpegDirectory` 指定所在目录。
+2. 右键本地 `.ts` 视频选「TS 视频转 MP4 并设置封面」，或将文件拖入窗口。选帧后点击「另存 MP4」或按 Enter。
+3. 默认在同目录生成同名 MP4。文件名冲突时另选新名称，不会覆盖原文件。导出中可点击「取消导出」或按 Esc。
+
+TS 只读。导出需要约一个视频大小的额外空间。程序先检查传输包和轨道，直接复制音视频流，将所选帧写成内嵌 JPEG。校验通过才移到目标路径，成功后自动关闭。异常断电可能留下 `.framecover-*.part.mp4` 临时文件。
+
+支持普通未加密的单节目 TS，含一条视频轨和零条或多条兼容音轨。独立字幕、数据轨、多节目、加密或不兼容的编码会阻止导出。时间基、起始时间和容器元数据可能变化。转换后的封面可按普通 MP4 的方式更换。
+
 ## 从源码构建
 
-在 Windows x64 安装 .NET 10 SDK，进入源码根目录，用 PowerShell 运行下列命令。测试需要上方指定的 x64 解码库以及交互式 Windows 会话。
+在 Windows x64 安装 .NET 10 SDK，进入源码根目录，用 PowerShell 运行下列命令。测试需要交互式 Windows 会话。将指定的 x64 解码库、FFmpeg 和 FFprobe 放在同一目录，或用 `-FFmpegDirectory` 指定后两个程序的目录。
 
 ```powershell
 .\scripts\Build.ps1

@@ -3,6 +3,7 @@
 param(
     [string]$Destination,
     [string]$LibMpv,
+    [string]$FFmpegDirectory,
     [switch]$Uninstall,
     [switch]$Portable
 )
@@ -17,7 +18,7 @@ $base = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
 if ($base -notmatch '^[A-Za-z]:\\.+') { throw '请使用本地独立安装目录。' }
 $app = Join-Path $base 'FrameCover.exe'
 $marker = Join-Path $base 'FrameCover.install'
-$keys = foreach ($ext in '.mp4','.wmv') { "HKCU:\Software\Classes\SystemFileAssociations\$ext\shell\FrameCover" }
+$keys = foreach ($ext in '.mp4','.wmv','.ts') { "HKCU:\Software\Classes\SystemFileAssociations\$ext\shell\FrameCover" }
 $command = '"' + $app + '" "%1"'
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) '视频封面.lnk'
 $ws = New-Object -ComObject WScript.Shell
@@ -25,6 +26,17 @@ $files = @('FrameCover.exe','FrameCover.dll','FrameCover.deps.json','FrameCover.
            'LICENSE','THIRD-PARTY.md','README.txt','Setup.ps1','Uninstall.cmd')
 $decoder = Join-Path $base 'libmpv-2.dll'
 $dllHash = '44AF8B7F5FF45CF50DB49B9866FE9238E84C4D935122576C4C6F7CE859226E8A'
+$tools = @{
+    'ffmpeg.exe'  = 'ED8F66CB877087A96F5BBB40A2944F0E764F2AD8870D5CB647360D912E62BC07'
+    'ffprobe.exe' = 'DF0199F606FAA88E9AD192732A7C3987ACFB647663534C297772E17730611A08'
+}
+function Test-FrameCoverTools([string]$Folder) {
+    foreach ($file in $tools.Keys) {
+        $tool = Join-Path $Folder $file
+        if (-not (Test-Path -LiteralPath $tool -PathType Leaf) -or (Get-FileHash -LiteralPath $tool).Hash -ne $tools[$file]) { return $false }
+    }
+    return $true
+}
 function Test-Decoder([string]$FileName) {
     return ($FileName -and (Test-Path -LiteralPath $FileName -PathType Leaf) -and
             (Get-FileHash -LiteralPath $FileName -Algorithm SHA256).Hash -eq $dllHash)
@@ -53,8 +65,9 @@ if ($Uninstall) {
     if ((Test-Path -LiteralPath $link) -and $ws.CreateShortcut($link).TargetPath -eq $app) {
         Remove-Item -LiteralPath $link -Force
     }
-    foreach ($name in ($files + @('libmpv-2.dll','FrameCover.install'))) {
+    foreach ($name in ($files + @('libmpv-2.dll','FrameCover.install','ffmpeg.exe','ffprobe.exe'))) {
         $owned = Join-Path $base $name
+        if ($tools.ContainsKey($name) -and (Test-Path -LiteralPath $owned) -and (Get-FileHash -LiteralPath $owned).Hash -ne $tools[$name]) { continue }
         if (Test-Path -LiteralPath $owned -PathType Leaf) { Remove-Item -LiteralPath $owned -Force }
     }
     Write-Host '已移除程序。个人设置、其他文件和视频均保留。'
@@ -106,16 +119,57 @@ try {
         finally { $archive.Dispose() }
         if (-not (Test-Decoder $LibMpv)) { throw '解码库校验失败。' }
     }
+    if ($FFmpegDirectory) {
+        $FFmpegDirectory = (Resolve-Path -LiteralPath $FFmpegDirectory).Path
+        if (-not (Test-FrameCoverTools $FFmpegDirectory)) { throw '请提供指定版本的 ffmpeg.exe 和 ffprobe.exe。' }
+    } else {
+        foreach ($folder in $base,$PSScriptRoot) {
+            if (Test-FrameCoverTools $folder) { $FFmpegDirectory = $folder; break }
+        }
+    }
+    if (-not $FFmpegDirectory) {
+        $url = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip'
+        Write-Host "TS 转封装需要 FFmpeg 和 FFprobe，下载约 114 MiB。$url"
+        if ((Read-Host '允许下载？输入 Y 继续') -ne 'Y') { throw '已取消。也可将指定版本的两个程序放在安装包旁离线安装。' }
+        if (-not $temp) {
+            $temp = Join-Path ([IO.Path]::GetTempPath()) ('FrameCover-' + [guid]::NewGuid().ToString('N'))
+            [void][IO.Directory]::CreateDirectory($temp)
+        }
+        $zip = Join-Path $temp 'ffmpeg.zip'
+        $ProgressPreference = 'SilentlyContinue'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $zip
+        if ((Get-FileHash -LiteralPath $zip).Hash -ne 'B9BBBB3ACECE000CBEEC994F856649354E52C773807841E78908374B24D658FD') { throw 'FFmpeg 压缩包校验失败。' }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            foreach ($name in $tools.Keys) {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("ffmpeg-9.1-essentials_build/bin/$name"),(Join-Path $temp $name))
+            }
+        } finally { $archive.Dispose() }
+        if (-not (Test-FrameCoverTools $temp)) { throw 'TS 转封装组件校验失败。' }
+        $FFmpegDirectory = $temp
+    }
+    foreach ($name in $tools.Keys) {
+        $existing = Join-Path $base $name
+        if ((Test-Path -LiteralPath $existing) -and (Get-FileHash -LiteralPath $existing).Hash -ne $tools[$name]) {
+            throw "目标目录中已有不同版本的 $name，未覆盖。"
+        }
+    }
     [void][IO.Directory]::CreateDirectory($base)
     Set-Content -LiteralPath $marker -Value 'FrameCover-v1' -Encoding ASCII
     if ($LibMpv -ne $decoder) { Copy-Item -LiteralPath $LibMpv -Destination $decoder -Force }
+    if ($FFmpegDirectory -ne $base) {
+        foreach ($name in $tools.Keys) { Copy-Item -LiteralPath (Join-Path $FFmpegDirectory $name) -Destination $base -Force }
+    }
     foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $base -Force }
     if (-not $Portable) {
         foreach ($key in $keys) {
             [void](New-Item -Path $key -Force)
             [void](New-Item -Path "$key\command" -Force)
-            Set-Item -LiteralPath $key -Value '设置视频封面'
-            Set-ItemProperty -LiteralPath $key -Name MUIVerb -Value '设置视频封面'
+            $verb = if ($key.Contains('\.ts\')) { 'TS 视频转 MP4 并设置封面' } else { '设置视频封面' }
+            Set-Item -LiteralPath $key -Value $verb
+            Set-ItemProperty -LiteralPath $key -Name MUIVerb -Value $verb
             Set-ItemProperty -LiteralPath $key -Name Icon -Value "$app,0"
             Set-ItemProperty -LiteralPath $key -Name MultiSelectModel -Value 'Single'
             Set-Item -LiteralPath "$key\command" -Value $command
@@ -128,7 +182,7 @@ try {
     Write-Host "FrameCover 安装完成  $app"
 } finally {
     if ($temp) {
-        foreach ($name in 'libmpv-2.dll','mpv.zip') {
+        foreach ($name in 'libmpv-2.dll','mpv.zip','ffmpeg.zip','ffmpeg.exe','ffprobe.exe') {
             $known = Join-Path $temp $name
             if (Test-Path -LiteralPath $known -PathType Leaf) { Remove-Item -LiteralPath $known -Force }
         }

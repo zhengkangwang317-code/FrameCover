@@ -8,10 +8,17 @@ namespace FrameCover;
 static class VideoFile
 {
     public static bool IsWmv(string path) => Path.GetExtension(path).Equals(".wmv", StringComparison.OrdinalIgnoreCase);
-    public static bool Supported(string path) => IsWmv(path) || Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
-    public static bool HasCover(string path) => IsWmv(path) ? Wmv.HasCover(path) : Mp4.HasCover(path);
+    public static bool IsTs(string path) => Path.GetExtension(path).Equals(".ts", StringComparison.OrdinalIgnoreCase);
+    public static bool Supported(string path) => IsTs(path) || IsWmv(path) || Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
+    public static bool HasCover(string path)
+    {
+        if (!IsTs(path)) return IsWmv(path) ? Wmv.HasCover(path) : Mp4.HasCover(path);
+        TsExport.CheckSource(path);
+        return false;
+    }
     public static void Recover(string path)
     {
+        if (IsTs(path)) throw new IOException("TS 原文件不参与改写，请保留现有恢复记录。");
         if (IsWmv(path)) Wmv.Recover(path);
         else Mp4.Recover(path);
     }
@@ -67,6 +74,8 @@ static class VideoFile
             throw new InvalidDataException("视频格式不匹配。");
         try
         {
+            if (IsTs(path))
+                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 65536, FileOptions.SequentialScan);
             return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.RandomAccess);
         }
         catch (IOException ex) when ((ex.HResult & 65535) == 32 || (ex.HResult & 65535) == 33)

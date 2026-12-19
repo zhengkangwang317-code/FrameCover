@@ -199,6 +199,16 @@ static partial class Check
         var jpg = Frame(tail, 6.2);
         var other = Frame(tail, 1.3);
         var wmv = Path.Combine(fixtures, "sample.wmv");
+        if (args.Length == 1 && args[0] == "ui-ts")
+        {
+            WindowCheck.Run([], ts: true);
+            return;
+        }
+        if (args.Length == 0 || args[0] is "large" or "ts")
+        {
+            CheckTs(root, Path.Combine(fixtures, "dual.ts"));
+            if (args.Contains("ts")) return;
+        }
         if (args.Length == 1 && args[0] is "stop-wmv" or "recover-wmv")
         {
             InterruptWmv(root, wmv, jpg, other, args[0] == "stop-wmv");

@@ -1,5 +1,6 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string]$LibMpv,
+    [string]$FFmpegDirectory,
     [switch]$Large
 )
 $ErrorActionPreference = 'Stop'
@@ -8,6 +9,10 @@ $bin = Join-Path $root 'artifacts\tests'
 dotnet build (Join-Path $root 'tests\Checks.csproj') -c Release -o $bin
 if ($LASTEXITCODE) { throw 'Test build failed.' }
 Copy-Item -LiteralPath $LibMpv -Destination (Join-Path $bin 'libmpv-2.dll') -Force
+if (-not $FFmpegDirectory) { $FFmpegDirectory = Split-Path $LibMpv -Parent }
+foreach ($tool in 'ffmpeg.exe','ffprobe.exe') {
+    Copy-Item -LiteralPath (Join-Path $FFmpegDirectory $tool) -Destination $bin -Force
+}
 $exe = Join-Path $bin 'Checks.exe'
 if ($Large) { & $exe large } else { & $exe }
 if ($LASTEXITCODE) { throw 'Regression checks failed.' }
@@ -25,5 +30,7 @@ if ($LASTEXITCODE) { throw 'UI zero padding regression failed.' }
 if ($LASTEXITCODE) { throw 'UI front index regression failed.' }
 & $exe ui-wmv
 if ($LASTEXITCODE) { throw 'UI WMV regression failed.' }
+& $exe ui-ts
+if ($LASTEXITCODE) { throw 'UI TS regression failed.' }
 Write-Host 'All checks passed.'
 
