@@ -8,14 +8,14 @@ namespace FrameCover;
 // Compiled only into the regression runner. Never open user files here.
 internal static class WindowCheck
 {
-    public static void Run(byte[] trailer)
+    public static void Run(byte[] trailer, bool front = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var root = Path.Combine(AppContext.BaseDirectory, "scratch");
         Directory.CreateDirectory(root);
         var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + ".mp4");
-        var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "tail.mp4"));
-        File.WriteAllBytes(file, [.. movie, .. trailer]);
+        var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", front ? "front.mp4" : "tail.mp4"));
+        File.WriteAllBytes(file, front ? [.. movie, .. Check.Free, .. trailer] : [.. movie, .. trailer]);
         var w = new Main
         {
             WindowStartupLocation = WindowStartupLocation.Manual,

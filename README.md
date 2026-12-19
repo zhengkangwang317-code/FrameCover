@@ -3,8 +3,8 @@
 <p align="center">右键 MP4，拖动选帧，按 Enter 保存封面。</p>
 
 <p align="center">
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.2/FrameCover-1.3.2-win-x64.zip"><strong>下载 Windows x64 版 · v1.3.2</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.3.2">发行说明</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.3/FrameCover-1.3.3-win-x64.zip"><strong>下载 Windows x64 版 · v1.3.3</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.3.3">发行说明</a> &nbsp;·&nbsp;
   <a href="README.en.md">English</a>
 </p>
 
@@ -21,11 +21,11 @@ FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用
 
 ## 开始使用
 
-> **请先备份重要视频。** 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.2/SHA256SUMS.txt) 核对下载文件。
+> **请先备份重要视频。** 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.3/SHA256SUMS.txt) 核对下载文件。
 
 需要 Windows x64 和 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)。当前界面为简体中文，预览静音。无需安装独立播放器。
 
-1. 完整解压 `FrameCover-1.3.2-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
+1. 完整解压 `FrameCover-1.3.3-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
 2. 安装器会检查本机是否有匹配的解码库。没有时，会先征求许可，再从上游下载约 109 MiB 的压缩包并校验。离线安装可先把[指定版本](THIRD-PARTY.md)的 `libmpv-2.dll` 放在 `Install.cmd` 旁。
 3. 在资源管理器里右键本地 MP4，选择 **设置视频封面**。也可从开始菜单打开「视频封面」，拖入文件。部分 Windows 11 系统需要展开「显示更多选项」。
 4. 拖动下方时间轴，松手保留已显示的画面。第一次解码完成前快速点按会定位到所点位置。暂停后点击 **设为封面**。若写入失败，窗口保留并提示原因。
@@ -52,7 +52,7 @@ FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用
 
 ### 使用限制与恢复
 
-- 完整且长度明确的片尾索引后允许最多 4 KiB 的纯零填充或纯空白（空格、制表符、回车、换行）。两种填充不能混用。保存封面时原样保留。
+- 最后一个完整且长度明确的顶层数据块（如 `moov`、`mdat`、`free`）后允许最多 4 KiB 的纯零填充或纯空白（空格、制表符、回车、换行）。两种填充不能混用。保存封面时原样保留。
 
 - **会直接修改原文件**。重要视频请先备份。片头空间不足时索引可能移到片尾，影响网页渐进播放。需要保留 Fast Start 的文件请在副本上操作。
 - 面向普通本地 MP4。分片 MP4、某些特殊元数据布局、超过 128 MiB 的索引和无法解码的文件可能被拒绝。占用中、只读、具有多个硬链接或无法独占写入的文件无法保存。复杂编辑列表和多视频轨可能影响步进精度。

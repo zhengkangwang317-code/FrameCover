@@ -1,4 +1,4 @@
-FrameCover 1.3.2  |  Windows x64
+FrameCover 1.3.3  |  Windows x64
 
 安装 .NET 10 桌面运行时 x64，完整解压后双击 Install.cmd。优先安装到 D:\Programs\FrameCover，没有 D 盘时使用当前用户的本地程序目录。
 若缺少指定的解码库，脚本会先询问是否允许下载官方 mpv.net 压缩包并校验。离线时可以把匹配的 libmpv-2.dll 放在 Install.cmd 旁。

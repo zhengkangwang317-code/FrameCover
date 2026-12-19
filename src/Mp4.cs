@@ -26,14 +26,18 @@ static class Mp4
     static InvalidDataException Bad() => new("这个 MP4 的结构暂不支持安全改写，原文件已保留。");
     static uint U32(byte[] a, int at) => BinaryPrimitives.ReadUInt32BigEndian(a.AsSpan(at));
     static void Put(byte[] a, int at, uint v) => BinaryPrimitives.WriteUInt32BigEndian(a.AsSpan(at), v);
-    // Some exporters leave text whitespace or zero padding after the final movie box.
-    // Accept it only at a parsed top-level boundary. Never trim bytes inside a box.
+    // Only inspect bytes remaining at a parsed top-level boundary. A box with
+    // size zero consumes the rest of the file, including any apparent padding.
     const int MaxTrailer = 4096;
     static bool IsPaddingTrailer(Stream input, long position, int count)
     {
         input.Position = position;
         Span<byte> bytes = stackalloc byte[count];
         input.ReadExactly(bytes);
+        return IsPadding(bytes);
+    }
+    static bool IsPadding(ReadOnlySpan<byte> bytes)
+    {
         // Accept each form independently. Mixing NUL and whitespace is ambiguous.
         if (bytes[0] == 0)
             return !bytes.ContainsAnyExcept((byte)0);
@@ -50,7 +54,7 @@ static class Mp4
         {
             if (list.Count > 100000)
                 throw Bad();
-            if (topLevel && list.Count > 0 && list[^1].Id == "moov" && to - from <= MaxTrailer
+            if (topLevel && list.Count > 0 && to - from <= MaxTrailer
                 && IsPaddingTrailer(input, from, (int)(to - from)))
                 return list;
             if (to - from < 8)
@@ -331,9 +335,12 @@ static class Mp4
         if (!Get(f, pos, expected.Length).AsSpan().SequenceEqual(expected))
             throw new IOException("封面数据校验失败。");
     }
-    // Save exactly the range that might be overwritten, never the media payload.
-    sealed record Undo(string Id, long Length, long Position, long PlannedLength, byte[] Original)
+    // Moving an index over a trailer touches two disjoint ranges. Keep the
+    // original record format unless the second range is needed.
+    sealed record Undo(string Id, long Length, long Position, long PlannedLength, byte[] Original, byte[] Suffix)
     {
+        const int SingleRange = 0x31434652;
+        const int WithSuffix = 0x32434652;
         public void Persist(string name)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(name)!);
@@ -343,13 +350,14 @@ static class Mp4
                 using (var dest = new FileStream(staging, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
                 {
                     using var w = new BinaryWriter(dest, Encoding.UTF8, true);
-                    w.Write(0x31434652);
+                    w.Write(Suffix.Length == 0 ? SingleRange : WithSuffix);
                     w.Write(Id);
                     w.Write(Length);
                     w.Write(Position);
                     w.Write(PlannedLength);
                     w.Write(Original.Length);
                     w.Write(Original);
+                    w.Write(Suffix);
                     w.Flush();
                     dest.Position = 0;
                     byte[] hash = SHA256.HashData(dest);
@@ -369,26 +377,36 @@ static class Mp4
             if (data.Length < 70 || !SHA256.HashData(data.AsSpan(0, data.Length - 32)).AsSpan().SequenceEqual(data.AsSpan(data.Length - 32)))
                 throw failure;
             using var input = new BinaryReader(new MemoryStream(data, 0, data.Length - 32, false));
-            if (input.ReadInt32() != 0x31434652)
+            int format = input.ReadInt32();
+            if (format is not (SingleRange or WithSuffix))
                 throw failure;
             string id = input.ReadString();
             long len = input.ReadInt64(), pos = input.ReadInt64(), end = input.ReadInt64();
             int n = input.ReadInt32();
+            long extra = input.BaseStream.Length - input.BaseStream.Position - n;
             if (id != Identity(f) || n < 8 || n > Limit + PadLimit || len < n || pos < 0 || pos > len - n || end < pos + 8 || end > len + Limit
-              || f.Length < Math.Min(len, end) || f.Length > Math.Max(len, end) || input.BaseStream.Length - input.BaseStream.Position != n)
+              || f.Length < Math.Min(len, end) || f.Length > Math.Max(len, end))
+                throw failure;
+            if (format == SingleRange ? extra != 0 :
+                extra is < 1 or > MaxTrailer || n > Limit || pos + n > len - extra || end - len < 8)
                 throw failure;
             var original = input.ReadBytes(n);
-            if (!original.AsSpan(4, 4).SequenceEqual("moov"u8))
+            var suffix = input.ReadBytes((int)extra);
+            if (!original.AsSpan(4, 4).SequenceEqual("moov"u8) || (suffix.Length > 0 && !IsPadding(suffix)))
                 throw failure;
-            return new(id, len, pos, end, original);
+            return new(id, len, pos, end, original, suffix);
         }
         public void Rollback(FileStream f)
         {
             Write(f, Position, Original);
+            if (Suffix.Length > 0)
+                Write(f, Length - Suffix.Length, Suffix);
             if (f.Length != Length)
                 f.SetLength(Length);
             f.Flush(true);
             Verify(f, Position, Original);
+            if (Suffix.Length > 0)
+                Verify(f, Length - Suffix.Length, Suffix);
             var valid = Read(f);
             if (valid.movie.Pos != Position)
                 throw new IOException("无法核对恢复后的索引。");
@@ -454,9 +472,10 @@ static class Mp4
             if (edited.Length > Limit)
                 throw Bad();
             progress?.Invoke(.15);
-            bool tail = m.End == f.Length - trailer.Length;
-            // Keep the trailer outside moov, and include it in the original rollback range.
-            long room = m.Size + trailer.Length;
+            long contentEnd = f.Length - trailer.Length;
+            bool tail = m.End == contentEnd;
+            // A distant trailer is never free space next to the index.
+            long room = m.Size + (tail ? trailer.Length : 0);
             bool Fits() => room == edited.Length || room >= edited.Length + 8L;
             if (!tail && !Fits())
             {
@@ -478,11 +497,11 @@ static class Mp4
             }
             long end = tail ? checked(m.Pos + edited.Length + trailer.Length) : moved ? checked(f.Length + edited.Length) : f.Length;
             var original = room == old.Length ? old : Get(f, m.Pos, (int)room);
-            var undo = new Undo(id, f.Length, m.Pos, end, original);
+            var undo = new Undo(id, f.Length, m.Pos, end, original, moved ? trailer : []);
             // Refuse a layout that might touch any media data.
             if (top.Any(b => b.Id == "mdat" && b.Pos < m.Pos + room && b.End > m.Pos))
                 throw Bad();
-            byte[] output = trailer.Length == 0 ? edited : Join(edited, trailer);
+            byte[] output = (tail || moved) && trailer.Length > 0 ? Join(edited, trailer) : edited;
             if (!tail && !moved && room > edited.Length)
                 output = Join(edited, Pack("free", new byte[checked((int)(room - edited.Length - 8))]));
             undo.Persist(name);
@@ -492,9 +511,9 @@ static class Mp4
                 if (moved)
                 {
                     // Prepare and flush the new index before retiring the old one.
-                    Write(f, undo.Length, edited);
+                    Write(f, contentEnd, output);
                     f.Flush(true);
-                    Verify(f, undo.Length, edited);
+                    Verify(f, contentEnd, output);
                     progress?.Invoke(.58);
                     Write(f, m.Pos + 4, "free"u8);
                     if (found)
@@ -513,7 +532,7 @@ static class Mp4
                 f.Flush(true);
                 progress?.Invoke(.78);
                 var check = Read(f);
-                if (f.Length != end || check.movie.Pos != (moved ? undo.Length : m.Pos) || !check.meta.AsSpan().SequenceEqual(edited)
+                if (f.Length != end || check.movie.Pos != (moved ? contentEnd : m.Pos) || !check.meta.AsSpan().SequenceEqual(edited)
                   || !check.trailer.AsSpan().SequenceEqual(trailer)
                   || !check.all.Where(x => x.Id == "mdat").SequenceEqual(top.Where(x => x.Id == "mdat")))
                     throw new IOException("文件索引校验失败。");

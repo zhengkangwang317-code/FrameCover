@@ -29,6 +29,54 @@ static class Check
     }
     static int Find(byte[] b, string s) => b.AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(s)) - 4;
     internal static readonly byte[] Trailer = System.Text.Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(" \r\n", 7)));
+    internal static readonly byte[] Free = [0, 0, 0, 72, .. "free"u8, .. new byte[64]];
+    internal static readonly byte[] ShortTrailer = " \r\n \r\n \r\n"u8.ToArray();
+
+    static void CheckRelocation(string path, byte[] front, byte[] jpg, byte[] other)
+    {
+        int mdat = Find(front, "mdat");
+        int moov = Find(front, "moov");
+        int afterMovie = moov + BinaryPrimitives.ReadInt32BigEndian(front.AsSpan(moov));
+        Assert(afterMovie <= mdat, "front index");
+        byte[] extended = [0, 0, 0, 1, .. "free"u8, 0, 0, 0, 0, 0, 0, 0, 16];
+        foreach (byte[] last in new byte[][] {
+            [], Free, extended, [0, 0, 0, 8, .. "skip"u8], [0, 0, 0, 12, .. "mdat"u8, 1, 2, 3, 4],
+            [0, 0, 0, 24, .. "uuid"u8, .. new byte[16]] })
+        foreach (byte[] suffix in new byte[][] { ShortTrailer, [0], new byte[4096], Enumerable.Repeat((byte)32, 4096).ToArray() })
+        {
+            byte[] content = [.. front, .. last];
+            byte[] original = [.. content, .. suffix];
+            File.WriteAllBytes(path, original);
+            Assert(!Mp4.HasCover(path), "open front index with trailer");
+            foreach (double when in new[] { .58, .78, .98 })
+            {
+                bool injected = false;
+                try
+                {
+                    Mp4.Save(path, Stamp.Read(path), jpg, p =>
+                    {
+                        if (p != when) return;
+                        injected = true;
+                        throw new IOException("Simulated relocation failure");
+                    });
+                }
+                catch (IOException) when (injected) { }
+                Assert(injected && File.ReadAllBytes(path).SequenceEqual(original) && !Mp4.Interrupted(path), "two-range rollback");
+            }
+            bool first = true;
+            foreach (var cover in new byte[]?[] { jpg, other, null })
+            {
+                Assert(Mp4.Save(path, Stamp.Read(path), cover) == first, "relocate once");
+                first = false;
+                var bytes = File.ReadAllBytes(path);
+                Assert(bytes.AsSpan(afterMovie, content.Length - afterMovie).SequenceEqual(content.AsSpan(afterMovie)), "preserve media and following boxes");
+                Assert(bytes.AsSpan(content.Length + 4, 4).SequenceEqual("moov"u8), "new index before trailer");
+                int end = content.Length + BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(content.Length));
+                Assert(bytes.AsSpan(end).SequenceEqual(suffix) && Mp4.HasCover(path) == (cover != null), "preserve trailer after move");
+            }
+        }
+        Console.WriteLine("Relocation, two-range rollback and trailer preservation passed.");
+    }
 
     static void CheckTrailers(string root, string tail, string front, byte[] jpg, byte[] other)
     {
@@ -82,14 +130,20 @@ static class Check
         Reject([.. clean, .. new byte[8], .. Trailer], "whitespace after zeros");
         Reject([.. clean, .. new byte[32], 0x41], "text after zeros");
         Reject([.. clean, .. new byte[4097]], "oversize zeros");
-        Reject([.. File.ReadAllBytes(front), .. new byte[8]], "zeros after mdat");
+        var head = File.ReadAllBytes(front);
+        CheckRelocation(path, head, jpg, other);
+        Reject([.. head, .. Free, .. new byte[4097]], "oversize zeros after free");
+        Reject([.. head, .. Free, .. Trailer, 0], "mixed padding after free");
+        Reject([.. head, .. Trailer, .. Free], "padding between boxes");
+        Reject([.. head, .. Free, 0, 0, 0, 20, .. "skip"u8, .. ShortTrailer], "truncated box after free");
         Reject([.. clean, 0, 0, 0, 8, .. "moof"u8, 0], "fragment plus padding");
         Reject([.. clean, .. Trailer, 0x41, .. Trailer], "embedded text");
         Reject([.. clean, .. Enumerable.Repeat((byte)32, 4097)], "oversize trailer");
         Reject([.. clean, 0, 0, 0, 1, .. "free"u8], "truncated extended header");
         Reject([.. clean, 0, 0, 0, 8, .. "moof"u8], "fragments");
         Reject([.. clean, .. clean.AsSpan(index), .. Trailer], "duplicate movie");
-        Reject([.. File.ReadAllBytes(front), .. Trailer], "whitespace after media data");
+        Reject([.. head, .. Enumerable.Repeat((byte)32, 4097)], "oversize whitespace after mdat");
+        Reject([.. head, .. new byte[8], 0x20], "mixed padding after mdat");
         byte[] nested = [.. clean, .. Trailer];
         BinaryPrimitives.WriteInt32BigEndian(nested.AsSpan(index), nested.Length - index);
         Reject(nested, "whitespace inside movie");
@@ -130,9 +184,10 @@ static class Check
     [STAThread]
     static void Main(string[] args)
     {
-        if (args.Length == 1 && args[0] is "ui" or "ui-zero")
+        if (args.Length == 1 && args[0] is "ui" or "ui-zero" or "ui-front")
         {
-            WindowCheck.Run(args[0] == "ui" ? Trailer : [0]);
+            if (args[0] == "ui-front") WindowCheck.Run(ShortTrailer, true);
+            else WindowCheck.Run(args[0] == "ui" ? Trailer : [0]);
             return;
         }
         var fixtures = Path.Combine(AppContext.BaseDirectory, "fixtures");
@@ -149,12 +204,15 @@ static class Check
             {
                 "trailer" => [.. File.ReadAllBytes(tail), .. Trailer],
                 "zeros" => [.. File.ReadAllBytes(tail), .. new byte[4096]],
+                "free" => [.. File.ReadAllBytes(front), .. Free, .. ShortTrailer],
+                "media" => [.. File.ReadAllBytes(front), .. new byte[4096]],
                 _ => File.ReadAllBytes(front)
             };
             if (args[0].StartsWith("stop", StringComparison.Ordinal))
             {
                 File.WriteAllBytes(f, original);
-                Mp4.Save(f, Stamp.Read(f), jpg, p => { if (p == .78) Environment.Exit(42); });
+                double stopAt = args[0] == "stop-free" ? .58 : .78;
+                Mp4.Save(f, Stamp.Read(f), jpg, p => { if (p == stopAt) Environment.Exit(42); });
             }
             else
             {
@@ -264,8 +322,17 @@ static class Check
         pad.AsSpan(end).CopyTo(wider.AsSpan(end + 8192));
         int stco = Find(wider, "stco") + 16;
         BinaryPrimitives.WriteInt32BigEndian(wider.AsSpan(stco), BinaryPrimitives.ReadInt32BigEndian(wider.AsSpan(stco)) + 8192);
-        File.WriteAllBytes(padded, wider);
-        Assert(!Mp4.Save(padded, Stamp.Read(padded), jpg) && new FileInfo(padded).Length == wider.Length, "free padding");
+        foreach (byte[] suffix in new byte[][] { [], Trailer, new byte[4096] })
+        {
+            File.WriteAllBytes(padded, [.. wider, .. suffix]);
+            foreach (var cover in new byte[]?[] { jpg, jpg, other, null })
+            {
+                Assert(!Mp4.Save(padded, Stamp.Read(padded), cover), "use adjacent free only");
+                var bytes = File.ReadAllBytes(padded);
+                Assert(bytes.Length == wider.Length + suffix.Length && bytes.AsSpan(wider.Length).SequenceEqual(suffix), "distant suffix untouched");
+                Assert(bytes.AsSpan(end + 8192, pad.Length - end).SequenceEqual(pad.AsSpan(end)), "in-place media untouched");
+            }
+        }
         Assert(Frame(padded, 6.2).SequenceEqual(jpg), "padded video decode");
         Console.WriteLine("Padded front index preserved and video verified.");
         if (!args.Contains("large"))
