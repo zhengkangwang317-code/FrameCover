@@ -26,14 +26,17 @@ static class Mp4
     static InvalidDataException Bad() => new("这个 MP4 的结构暂不支持安全改写，原文件已保留。");
     static uint U32(byte[] a, int at) => BinaryPrimitives.ReadUInt32BigEndian(a.AsSpan(at));
     static void Put(byte[] a, int at, uint v) => BinaryPrimitives.WriteUInt32BigEndian(a.AsSpan(at), v);
-    // Some exporters leave text whitespace after the final, explicitly sized movie box.
+    // Some exporters leave text whitespace or zero padding after the final movie box.
     // Accept it only at a parsed top-level boundary. Never trim bytes inside a box.
     const int MaxTrailer = 4096;
-    static bool IsWhitespaceTrailer(Stream input, long position, int count)
+    static bool IsPaddingTrailer(Stream input, long position, int count)
     {
         input.Position = position;
         Span<byte> bytes = stackalloc byte[count];
         input.ReadExactly(bytes);
+        // Accept each form independently. Mixing NUL and whitespace is ambiguous.
+        if (bytes[0] == 0)
+            return !bytes.ContainsAnyExcept((byte)0);
         foreach (byte value in bytes)
             if (value is not (0x20 or 0x09 or 0x0D or 0x0A))
                 return false;
@@ -48,7 +51,7 @@ static class Mp4
             if (list.Count > 100000)
                 throw Bad();
             if (topLevel && list.Count > 0 && list[^1].Id == "moov" && to - from <= MaxTrailer
-                && IsWhitespaceTrailer(input, from, (int)(to - from)))
+                && IsPaddingTrailer(input, from, (int)(to - from)))
                 return list;
             if (to - from < 8)
                 throw Bad();
@@ -65,7 +68,17 @@ static class Mp4
                 h = 16;
             }
             else if (size == 0)
+            {
+                // A zero size normally extends a box to EOF. Reject invalid types
+                // so long or mixed zero runs cannot bypass the bounded trailer check.
+                if (topLevel)
+                {
+                    var type = head.AsSpan(4, 4);
+                    if (type.ContainsAnyExceptInRange((byte)0x20, (byte)0x7E) || !type.ContainsAnyExcept((byte)0x20))
+                        throw Bad();
+                }
                 size = to - from;
+            }
             if (size < h || size > to - from)
                 throw Bad();
             list.Add(new(from, size, Encoding.ASCII.GetString(head, 4, 4), h));

@@ -8,14 +8,14 @@ namespace FrameCover;
 // Compiled only into the regression runner. Never open user files here.
 internal static class WindowCheck
 {
-    public static void Run()
+    public static void Run(byte[] trailer)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var root = Path.Combine(AppContext.BaseDirectory, "scratch");
         Directory.CreateDirectory(root);
         var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + ".mp4");
         var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "tail.mp4"));
-        File.WriteAllBytes(file, [.. movie, .. Check.Trailer]);
+        File.WriteAllBytes(file, [.. movie, .. trailer]);
         var w = new Main
         {
             WindowStartupLocation = WindowStartupLocation.Manual,
@@ -57,7 +57,7 @@ internal static class WindowCheck
                 Click(w.SaveButton);
                 await Wait(() => closed);
                 if (!Mp4.HasCover(file)) throw new Exception("Closed without embedded artwork");
-                if (!File.ReadAllBytes(file).AsSpan().EndsWith(Check.Trailer)) throw new Exception("Lost trailing whitespace");
+                if (!File.ReadAllBytes(file).AsSpan().EndsWith(trailer)) throw new Exception("Lost trailing padding");
                 Console.WriteLine("Window, themes, frame choices, save and auto-close passed.");
                 File.Delete(file);
                 app.Shutdown(0);

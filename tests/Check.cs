@@ -36,7 +36,9 @@ static class Check
         var clean = File.ReadAllBytes(tail);
         int index = Find(clean, "moov");
         Assert(index + BinaryPrimitives.ReadInt32BigEndian(clean.AsSpan(index)) == clean.Length, "tail fixture");
-        foreach (byte[] suffix in new byte[][] { Trailer, [0x20], "\t\r\n "u8.ToArray(), Enumerable.Repeat((byte)32, 4096).ToArray() })
+        foreach (byte[] suffix in new byte[][] {
+            Trailer, [0x20], "\t\r\n "u8.ToArray(), Enumerable.Repeat((byte)32, 4096).ToArray(),
+            [0], new byte[7], new byte[8], new byte[21], new byte[4096] })
         {
             File.WriteAllBytes(path, [.. clean, .. suffix]);
             Assert(!Mp4.HasCover(path), "read trailer");
@@ -75,6 +77,13 @@ static class Check
             Assert(File.ReadAllBytes(path).SequenceEqual(invalid) && !Mp4.Interrupted(path), label);
         }
         Reject([.. clean, .. Trailer, 0], "NUL after whitespace");
+        Reject([.. clean, 0, 0x20], "short mixed padding");
+        Reject([.. clean, .. new byte[4], .. "    "u8], "blank box type");
+        Reject([.. clean, .. new byte[8], .. Trailer], "whitespace after zeros");
+        Reject([.. clean, .. new byte[32], 0x41], "text after zeros");
+        Reject([.. clean, .. new byte[4097]], "oversize zeros");
+        Reject([.. File.ReadAllBytes(front), .. new byte[8]], "zeros after mdat");
+        Reject([.. clean, 0, 0, 0, 8, .. "moof"u8, 0], "fragment plus padding");
         Reject([.. clean, .. Trailer, 0x41, .. Trailer], "embedded text");
         Reject([.. clean, .. Enumerable.Repeat((byte)32, 4097)], "oversize trailer");
         Reject([.. clean, 0, 0, 0, 1, .. "free"u8], "truncated extended header");
@@ -86,7 +95,21 @@ static class Check
         Reject(nested, "whitespace inside movie");
         BinaryPrimitives.WriteInt32BigEndian(nested.AsSpan(index), 0);
         Reject(nested, "unbounded movie with invalid child");
-        Console.WriteLine("Whitespace: round trips, rollback, 4 KiB limit and unsafe layouts passed.");
+        byte[] inside = [.. clean, .. new byte[8]];
+        BinaryPrimitives.WriteInt32BigEndian(inside.AsSpan(index), inside.Length - index);
+        Reject(inside, "zero padding inside movie");
+        // A real size-to-EOF mdat is not a trailer. Keep its final zeros as media.
+        var openEnded = File.ReadAllBytes(front);
+        int mdat = Find(openEnded, "mdat");
+        Assert(mdat + BinaryPrimitives.ReadInt32BigEndian(openEnded.AsSpan(mdat)) == openEnded.Length, "front fixture");
+        BinaryPrimitives.WriteInt32BigEndian(openEnded.AsSpan(mdat), 0);
+        File.WriteAllBytes(path, [.. openEnded, .. new byte[21]]);
+        Assert(!Mp4.HasCover(path), "read valid open-ended mdat");
+        var untouched = Hash(path);
+        try { Mp4.Save(path, Stamp.Read(path), jpg); throw new Exception("Cannot append after open-ended mdat"); }
+        catch (IOException) { }
+        Assert(Hash(path).SequenceEqual(untouched), "open-ended mdat preserved");
+        Console.WriteLine("Whitespace and zeros: round trips, rollback, 4 KiB limit and unsafe layouts passed.");
     }
     static void Large(string source, string target)
     {
@@ -102,14 +125,14 @@ static class Check
         f.Write(ext);
         f.Position = i + skip;
         f.Write(b.AsSpan(i));
-        f.Write(Trailer);
+        f.WriteByte(0);
     }
     [STAThread]
     static void Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "ui")
+        if (args.Length == 1 && args[0] is "ui" or "ui-zero")
         {
-            WindowCheck.Run();
+            WindowCheck.Run(args[0] == "ui" ? Trailer : [0]);
             return;
         }
         var fixtures = Path.Combine(AppContext.BaseDirectory, "fixtures");
@@ -122,9 +145,13 @@ static class Check
         var other = Frame(tail, 1.3);
         if (args.Length == 1 && args[0] != "large")
         {
-            bool withTrailer = args[0].EndsWith("-trailer", StringComparison.Ordinal);
-            byte[] original = withTrailer ? [.. File.ReadAllBytes(tail), .. Trailer] : File.ReadAllBytes(front);
-            if (args[0] == "stop" || args[0] == "stop-trailer")
+            byte[] original = args[0].Split('-').Last() switch
+            {
+                "trailer" => [.. File.ReadAllBytes(tail), .. Trailer],
+                "zeros" => [.. File.ReadAllBytes(tail), .. new byte[4096]],
+                _ => File.ReadAllBytes(front)
+            };
+            if (args[0].StartsWith("stop", StringComparison.Ordinal))
             {
                 File.WriteAllBytes(f, original);
                 Mp4.Save(f, Stamp.Read(f), jpg, p => { if (p == .78) Environment.Exit(42); });
