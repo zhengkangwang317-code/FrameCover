@@ -6,7 +6,7 @@ $publish = Join-Path $artifact 'publish'
 $version = $project.Project.PropertyGroup.Version
 $label = "FrameCover-$version-win-x64"
 $stage = Join-Path $artifact ($label + '-' + [guid]::NewGuid().ToString('N').Substring(0,8))
-dotnet publish (Join-Path $root 'src\FrameCover.csproj') -c Release --self-contained false -o $publish
+dotnet publish (Join-Path $root 'src\FrameCover.csproj') -c Release --self-contained false -o $publish -p:EnableSourceLink=false -p:DebugType=none -p:DebugSymbols=false
 if ($LASTEXITCODE) { throw 'Build failed' }
 [void][IO.Directory]::CreateDirectory($stage)
 foreach ($name in 'FrameCover.exe','FrameCover.dll','FrameCover.runtimeconfig.json','FrameCover.deps.json') {

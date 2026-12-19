@@ -8,14 +8,20 @@ namespace FrameCover;
 // Compiled only into the regression runner. Never open user files here.
 internal static class WindowCheck
 {
-    public static void Run(byte[] trailer, bool front = false)
+    public static void Run(byte[] trailer, bool front = false, bool wmv = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var root = Path.Combine(AppContext.BaseDirectory, "scratch");
         Directory.CreateDirectory(root);
-        var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + ".mp4");
-        var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", front ? "front.mp4" : "tail.mp4"));
+        var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + (wmv ? ".WMV" : ".mp4"));
+        var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", wmv ? "sample.wmv" : front ? "front.mp4" : "tail.mp4"));
         File.WriteAllBytes(file, front ? [.. movie, .. Check.Free, .. trailer] : [.. movie, .. trailer]);
+        if (wmv)
+        {
+            byte[] picture;
+            using (var d = new Decoder(file)) picture = Decoder.Encode(d.At(2).Image);
+            Wmv.Save(file, Stamp.Read(file), picture, _ => true);
+        }
         var w = new Main
         {
             WindowStartupLocation = WindowStartupLocation.Manual,
@@ -56,7 +62,7 @@ internal static class WindowCheck
                 }
                 Click(w.SaveButton);
                 await Wait(() => closed);
-                if (!Mp4.HasCover(file)) throw new Exception("Closed without embedded artwork");
+                if (!VideoFile.HasCover(file)) throw new Exception("Closed without embedded artwork");
                 if (!File.ReadAllBytes(file).AsSpan().EndsWith(trailer)) throw new Exception("Lost trailing padding");
                 Console.WriteLine("Window, themes, frame choices, save and auto-close passed.");
                 File.Delete(file);

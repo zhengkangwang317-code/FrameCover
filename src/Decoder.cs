@@ -37,13 +37,14 @@ sealed unsafe class Decoder : IDisposable
     {
         if (!File.Exists(Path.Combine(AppContext.BaseDirectory, lib)))
             throw new DllNotFoundException(lib);
-        frameMap = new(() => Mp4.FrameMap(path));
+        bool wmv = VideoFile.IsWmv(path);
+        frameMap = new(() => wmv ? null : Mp4.FrameMap(path));
         ctx = mpv_create();
         if (ctx == 0)
             throw new Exception("无法初始化解码器");
         try
         {
-            foreach (string entry in new[] { "config=no", "load-scripts=no", "ytdl=no", "sub-auto=no", "audio-file-auto=no", "audio=no", "vo=null", "pause=yes", "keep-open=always", "keep-open-pause=yes", "idle=yes", "osc=no", "input-default-bindings=no", "input-terminal=no", "terminal=no", "resume-playback=no", "save-position-on-quit=no", "cache=no", "autoload-files=no", "osd-level=0", "access-references=no", "demuxer-lavf-format=mov", "demuxer-lavf-o=enable_drefs=0", "demuxer-max-bytes=12MiB", "demuxer-readahead-secs=0.1", "video-auto=no", "vd-lavc-threads=" + (tiny ? 2 : 4) })
+            foreach (string entry in new[] { "config=no", "load-scripts=no", "ytdl=no", "sub-auto=no", "audio-file-auto=no", "audio=no", "vo=null", "pause=yes", "keep-open=always", "keep-open-pause=yes", "idle=yes", "osc=no", "input-default-bindings=no", "input-terminal=no", "terminal=no", "resume-playback=no", "save-position-on-quit=no", "cache=no", "autoload-files=no", "osd-level=0", "access-references=no", wmv ? "demuxer-lavf-format=asf" : "demuxer-lavf-format=mov", wmv ? "audio-display=no" : "demuxer-lavf-o=enable_drefs=0", "demuxer-max-bytes=12MiB", "demuxer-readahead-secs=0.1", "video-auto=no", "vd-lavc-threads=" + (tiny ? 2 : 4) })
             {
                 var kv = entry.Split('=', 2);
                 mpv_set_option_string(ctx, kv[0], kv[1]);
@@ -97,7 +98,7 @@ sealed unsafe class Decoder : IDisposable
             if (id == 21)
                 return;
             if (id == 7 || id == 1)
-                throw new Exception("无法解码此文件。请确认它是完整的 MP4 视频。");
+                throw new Exception("无法解码此文件。请确认它是完整的 MP4 或 WMV 视频。");
         }
         throw new Exception("读取超时，请重试或选择其他视频。");
     }

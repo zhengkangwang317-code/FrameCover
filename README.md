@@ -1,10 +1,10 @@
 <h1 align="center">FrameCover</h1>
 
-<p align="center">右键 MP4，拖动选帧，按 Enter 保存封面。</p>
+<p align="center">右键 MP4 或 WMV，拖动选帧，按 Enter 保存封面。</p>
 
 <p align="center">
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.3/FrameCover-1.3.3-win-x64.zip"><strong>下载 Windows x64 版 · v1.3.3</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.3.3">发行说明</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.4.0/FrameCover-1.4.0-win-x64.zip"><strong>下载 Windows x64 版 · v1.4.0</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.4.0">发行说明</a> &nbsp;·&nbsp;
   <a href="README.en.md">English</a>
 </p>
 
@@ -15,19 +15,19 @@
   </picture>
 </p>
 
-FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用方向键按 **1、5 或 10 帧**微调。保存时直接更新 MP4 的内嵌封面，无需复制整个视频或重新编码。校验成功后窗口自动关闭，原来的默认播放器保持不变。
+FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用方向键按 **1、5 或 10 帧**微调。MP4 和文件头空间足够的 WMV 支持原地更新封面。两种格式均无需重新编码。校验成功后窗口自动关闭，原来的默认播放器保持不变。
 
 [深色界面](docs/dark.png) · [浅色界面](docs/light.png) · [测试记录](docs/TESTS.md) · [更新记录](CHANGELOG.md)
 
 ## 开始使用
 
-> **请先备份重要视频。** 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.3/SHA256SUMS.txt) 核对下载文件。
+> **请先备份重要视频。** 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.4.0/SHA256SUMS.txt) 核对下载文件。
 
 需要 Windows x64 和 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)。当前界面为简体中文，预览静音。无需安装独立播放器。
 
-1. 完整解压 `FrameCover-1.3.3-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
+1. 完整解压 `FrameCover-1.4.0-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
 2. 安装器会检查本机是否有匹配的解码库。没有时，会先征求许可，再从上游下载约 109 MiB 的压缩包并校验。离线安装可先把[指定版本](THIRD-PARTY.md)的 `libmpv-2.dll` 放在 `Install.cmd` 旁。
-3. 在资源管理器里右键本地 MP4，选择 **设置视频封面**。也可从开始菜单打开「视频封面」，拖入文件。部分 Windows 11 系统需要展开「显示更多选项」。
+3. 在资源管理器里右键本地 MP4 或 WMV，选择 **设置视频封面**。也可从开始菜单打开「视频封面」，拖入文件。部分 Windows 11 系统需要展开「显示更多选项」。
 4. 拖动下方时间轴，松手保留已显示的画面。第一次解码完成前快速点按会定位到所点位置。暂停后点击 **设为封面**。若写入失败，窗口保留并提示原因。
 
 右上角切换深浅主题，程序会记住主题和窗口位置、大小。**恢复自动** 删除内嵌封面并保留窗口。已替换的旧封面无法通过此按钮找回。
@@ -41,23 +41,30 @@ FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用
 | 后退或前进 | ← 或 →，可选 1、5、10 帧，初始为 10 帧 |
 | 微调一帧 | Ctrl + ← / →，或在时间轴滚动滚轮 |
 | 移动一秒 | Shift + ← / → |
-| 同目录上一个或下一个 MP4 | Page Up / Page Down |
+| 同目录上一个或下一个 MP4 或 WMV | Page Up / Page Down |
 | 保存并关闭、取消 | Enter、Esc |
 
 ## 封面存在哪里
 
-选中的画面会以 JPEG 存进 MP4 的 `moov/udta/meta/ilst/covr`，最长边最多 1280 像素。视频和音频不重新编码。写入时只处理索引、附近的空白区域或文件尾部，不生成整段视频副本。
+FrameCover 将选中的画面保存为 JPEG，最长边不超过 1280 像素。图片直接存进视频文件，音视频无需重新编码。MP4 使用 `moov/udta/meta/ilst/covr`，只更新索引、相邻的预留空间或文件尾部。WMV 使用 `WM/Picture`，详见下方的 [WMV 保存方式](#wmv-保存方式)。
 
 资源管理器是否采用内嵌图片取决于缩略图提供程序和缓存。若封面未更新，先刷新文件夹，再确认启用了缩略图显示。可以单独安装 [Icaros](https://github.com/Xanashi/Icaros) 并开启 MP4 内嵌封面读取。FrameCover 不修改其设置。
 
-### 使用限制与恢复
+### MP4 限制与文件恢复
 
 - 最后一个完整且长度明确的顶层数据块（如 `moov`、`mdat`、`free`）后允许最多 4 KiB 的纯零填充或纯空白（空格、制表符、回车、换行）。两种填充不能混用。保存封面时原样保留。
 
 - **会直接修改原文件**。重要视频请先备份。片头空间不足时索引可能移到片尾，影响网页渐进播放。需要保留 Fast Start 的文件请在副本上操作。
 - 面向普通本地 MP4。分片 MP4、某些特殊元数据布局、超过 128 MiB 的索引和无法解码的文件可能被拒绝。占用中、只读、具有多个硬链接或无法独占写入的文件无法保存。复杂编辑列表和多视频轨可能影响步进精度。
-- 保存前将待覆盖的原始区域写入安装目录的 `Recovery`。正常完成后自动清理。若异常退出，请保留该目录和视频原路径，使用同一安装位置重新打开，按提示恢复。若校验失败，保留两者并停止写入。此记录不能代替备份。
+- 原地保存前将待覆盖的原始区域写入安装目录的 `Recovery`。正常完成后自动清理。若异常退出，请保留该目录和视频原路径，使用同一安装位置重新打开，按提示恢复。若校验失败，保留两者并停止写入。此记录不能代替备份。
 - 安装在可写目录。窗口和主题设置分别保存在 `window.txt`、`theme.txt`。运行安装目录中的 `Uninstall.cmd` 移除程序、对应的右键菜单和开始菜单快捷方式，保留个人设置。卸载不会移除已经写进视频的封面。
+
+## WMV 保存方式
+
+- 对普通本地 WMV 使用 ASF 的 `WM/Picture`。文件头空间够用时直接写入，并记录原始文件头供中断恢复。每次需要扩容时都会先请求确认，取消不会修改视频。
+- 扩容会在同目录临时写入完整文件，核对封面、媒体和索引后替换原文件，同时预留 256 KiB。需要额外磁盘空间，若进程在复制期间异常退出，可在确认原视频完好且应用已关闭后清理遗留的 `.framecover-*.part`。
+- 加密、直播流、不明确的多张图片、结构异常和部分特殊索引暂不支持。部分 WMV 的寻址与倒退速度取决于解码器和关键帧间隔。
+- 资源管理器可用 Icaros 显示内嵌封面，需启用 `.wmv` 和封面选项。安装器会添加右键菜单和快捷方式，保留你的默认播放器和缩略图设置。
 
 ## 从源码构建
 

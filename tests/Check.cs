@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 namespace FrameCover;
 
-static class Check
+static partial class Check
 {
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(SafeFileHandle f, uint cmd, IntPtr i, int ins, IntPtr o, int outs, out int len, IntPtr overlapped);
     [DllImport("kernel32.dll")] static extern bool GetProcessIoCounters(IntPtr proc, out IO io);
@@ -61,7 +61,7 @@ static class Check
                     });
                 }
                 catch (IOException) when (injected) { }
-                Assert(injected && File.ReadAllBytes(path).SequenceEqual(original) && !Mp4.Interrupted(path), "two-range rollback");
+                Assert(injected && File.ReadAllBytes(path).SequenceEqual(original) && !VideoFile.Interrupted(path), "two-range rollback");
             }
             bool first = true;
             foreach (var cover in new byte[]?[] { jpg, other, null })
@@ -104,7 +104,7 @@ static class Check
                     });
                 }
                 catch (IOException) when (injected) { }
-                Assert(injected && before.SequenceEqual(Hash(path)) && !Mp4.Interrupted(path), "exact trailer rollback");
+                Assert(injected && before.SequenceEqual(Hash(path)) && !VideoFile.Interrupted(path), "exact trailer rollback");
                 Assert(!Mp4.Save(path, Stamp.Read(path), cover), "no index relocation");
                 byte[] bytes = File.ReadAllBytes(path);
                 Assert(bytes.AsSpan(0, index).SequenceEqual(clean.AsSpan(0, index)), "all bytes before moov unchanged");
@@ -122,7 +122,7 @@ static class Check
             catch (InvalidDataException) { }
             try { Mp4.Save(path, Stamp.Read(path), jpg); throw new Exception("Unexpected write: " + label); }
             catch (InvalidDataException) { }
-            Assert(File.ReadAllBytes(path).SequenceEqual(invalid) && !Mp4.Interrupted(path), label);
+            Assert(File.ReadAllBytes(path).SequenceEqual(invalid) && !VideoFile.Interrupted(path), label);
         }
         Reject([.. clean, .. Trailer, 0], "NUL after whitespace");
         Reject([.. clean, 0, 0x20], "short mixed padding");
@@ -198,6 +198,22 @@ static class Check
         var f = Path.Combine(root, "interrupt.mp4");
         var jpg = Frame(tail, 6.2);
         var other = Frame(tail, 1.3);
+        var wmv = Path.Combine(fixtures, "sample.wmv");
+        if (args.Length == 1 && args[0] is "stop-wmv" or "recover-wmv")
+        {
+            InterruptWmv(root, wmv, jpg, other, args[0] == "stop-wmv");
+            return;
+        }
+        if (args.Length == 1 && args[0] == "ui-wmv")
+        {
+            WindowCheck.Run([], wmv: true);
+            return;
+        }
+        if (args.Length == 0 || args[0] is "wmv" or "large")
+        {
+            CheckWmv(root, wmv, jpg, other);
+            if (args.Contains("wmv")) return;
+        }
         if (args.Length == 1 && args[0] != "large")
         {
             byte[] original = args[0].Split('-').Last() switch
@@ -216,7 +232,7 @@ static class Check
             }
             else
             {
-                Assert(Mp4.Interrupted(f), "interrupt record");
+                Assert(VideoFile.Interrupted(f), "interrupt record");
                 Mp4.Recover(f);
                 Assert(Hash(f).SequenceEqual(SHA256.HashData(original)), "interrupted recovery");
                 Console.WriteLine("Interrupted write recovered, SHA-256 identical.");
@@ -278,7 +294,7 @@ static class Check
                     throw new Exception("Should fail");
                 }
                 catch (IOException) { }
-                Assert(h.SequenceEqual(Hash(t)) && !Mp4.Interrupted(t), "rollback " + when);
+                Assert(h.SequenceEqual(Hash(t)) && !VideoFile.Interrupted(t), "rollback " + when);
             }
             using (var held = new FileStream(t, FileMode.Open, FileAccess.Read, FileShare.Read))
             {

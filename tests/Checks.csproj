@@ -13,6 +13,7 @@
     <Compile Include="../src/*.cs" />
     <Page Include="../src/Main.xaml" Link="Main.xaml" />
     <None Update="fixtures/*.mp4" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="fixtures/*.wmv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
 

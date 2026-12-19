@@ -17,7 +17,7 @@ $base = [IO.Path]::GetFullPath($Destination).TrimEnd('\')
 if ($base -notmatch '^[A-Za-z]:\\.+') { throw '请使用本地独立安装目录。' }
 $app = Join-Path $base 'FrameCover.exe'
 $marker = Join-Path $base 'FrameCover.install'
-$key = 'HKCU:\Software\Classes\SystemFileAssociations\.mp4\shell\FrameCover'
+$keys = foreach ($ext in '.mp4','.wmv') { "HKCU:\Software\Classes\SystemFileAssociations\$ext\shell\FrameCover" }
 $command = '"' + $app + '" "%1"'
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) '视频封面.lnk'
 $ws = New-Object -ComObject WScript.Shell
@@ -29,7 +29,7 @@ function Test-Decoder([string]$FileName) {
     return ($FileName -and (Test-Path -LiteralPath $FileName -PathType Leaf) -and
             (Get-FileHash -LiteralPath $FileName -Algorithm SHA256).Hash -eq $dllHash)
 }
-function Get-MenuCommand {
+function Get-MenuCommand([string]$key) {
     $item = Get-Item -LiteralPath "$key\command" -ErrorAction SilentlyContinue
     if ($item) { return $item.GetValue('') }
     return ''
@@ -44,9 +44,11 @@ if ($Uninstall) {
     if (Get-ChildItem -LiteralPath (Join-Path $base 'Recovery') -Filter '*.undo' -ErrorAction SilentlyContinue) {
         throw '有未完成的恢复记录，请先打开原视频完成恢复。'
     }
-    if ((Get-MenuCommand) -eq $command) {
-        Remove-Item -LiteralPath "$key\command" -Force
-        if ((Get-Item -LiteralPath $key).SubKeyCount -eq 0) { Remove-Item -LiteralPath $key -Force }
+    foreach ($key in $keys) {
+        if ((Get-MenuCommand $key) -eq $command) {
+            Remove-Item -LiteralPath "$key\command" -Force
+            if ((Get-Item -LiteralPath $key).SubKeyCount -eq 0) { Remove-Item -LiteralPath $key -Force }
+        }
     }
     if ((Test-Path -LiteralPath $link) -and $ws.CreateShortcut($link).TargetPath -eq $app) {
         Remove-Item -LiteralPath $link -Force
@@ -71,7 +73,9 @@ foreach ($name in $files) {
     if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $name) -PathType Leaf)) { throw "安装包缺少 $name" }
 }
 if (-not $Portable) {
-    if ((Get-MenuCommand) -and (Get-MenuCommand) -ne $command) { throw '已有其他位置的 FrameCover 右键菜单，请先卸载旧版。' }
+    foreach ($key in $keys) {
+        if ((Get-MenuCommand $key) -and (Get-MenuCommand $key) -ne $command) { throw '已有其他位置的 FrameCover 右键菜单，请先卸载旧版。' }
+    }
     if ((Test-Path -LiteralPath $link) -and $ws.CreateShortcut($link).TargetPath -ne $app) { throw '已有同名快捷方式，请先确认其来源。' }
 }
 $temp = $null
@@ -107,13 +111,15 @@ try {
     if ($LibMpv -ne $decoder) { Copy-Item -LiteralPath $LibMpv -Destination $decoder -Force }
     foreach ($name in $files) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $base -Force }
     if (-not $Portable) {
-        [void](New-Item -Path $key -Force)
-        [void](New-Item -Path "$key\command" -Force)
-        Set-Item -LiteralPath $key -Value '设置视频封面'
-        Set-ItemProperty -LiteralPath $key -Name MUIVerb -Value '设置视频封面'
-        Set-ItemProperty -LiteralPath $key -Name Icon -Value "$app,0"
-        Set-ItemProperty -LiteralPath $key -Name MultiSelectModel -Value 'Single'
-        Set-Item -LiteralPath "$key\command" -Value $command
+        foreach ($key in $keys) {
+            [void](New-Item -Path $key -Force)
+            [void](New-Item -Path "$key\command" -Force)
+            Set-Item -LiteralPath $key -Value '设置视频封面'
+            Set-ItemProperty -LiteralPath $key -Name MUIVerb -Value '设置视频封面'
+            Set-ItemProperty -LiteralPath $key -Name Icon -Value "$app,0"
+            Set-ItemProperty -LiteralPath $key -Name MultiSelectModel -Value 'Single'
+            Set-Item -LiteralPath "$key\command" -Value $command
+        }
         $shortcut = $ws.CreateShortcut($link)
         $shortcut.TargetPath = $app
         $shortcut.WorkingDirectory = $base

@@ -1,10 +1,10 @@
 <h1 align="center">FrameCover</h1>
 
-<p align="center">Right-click an MP4, pick a frame and press Enter to save the cover.</p>
+<p align="center">Right-click an MP4 or WMV, pick a frame and press Enter to save the cover.</p>
 
 <p align="center">
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.3/FrameCover-1.3.3-win-x64.zip"><strong>Download for Windows x64 · v1.3.3</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.3.3">Release notes</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.4.0/FrameCover-1.4.0-win-x64.zip"><strong>Download for Windows x64 · v1.4.0</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.4.0">Release notes</a> &nbsp;·&nbsp;
   <a href="README.md">简体中文</a>
 </p>
 
@@ -15,24 +15,26 @@
   </picture>
 </p>
 
-FrameCover is a Windows utility for embedding a video frame as MP4 artwork. Scrub the filmstrip, then move by **1, 5 or 10 frames** with the arrow keys. It updates metadata in place without copying the entire video or re-encoding it. The editor closes after verification and leaves your default player unchanged. The UI is in Simplified Chinese.
+FrameCover is a Windows utility for embedding a video frame as MP4 or WMV artwork. Scrub the filmstrip, then move by **1, 5 or 10 frames** with the arrow keys. It updates MP4 and sufficiently padded WMV headers in place without re-encoding. The editor closes after verification and leaves your default player unchanged. The UI is in Simplified Chinese.
 
 [Dark mode](docs/dark.png) · [Light mode](docs/light.png) · [Test notes](docs/TESTS.md) · [Changelog](CHANGELOG.md)
 
 ## Install
 
-> **Back up important videos first.** FrameCover writes to the original file. The installer scripts and app are unsigned. Check your download against the [SHA-256 checksums](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.3.3/SHA256SUMS.txt).
+> **Back up important videos first.** FrameCover writes to the original file. The installer scripts and app are unsigned. Check your download against the [SHA-256 checksums](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.4.0/SHA256SUMS.txt).
 
 1. Use Windows x64 with the [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0). Extract the entire Windows package and run `Install.cmd`. It prefers `D:\Programs\FrameCover` and otherwise uses the current user's local programs directory.
 2. Setup checks for a matching local libmpv. If absent, it asks before downloading the upstream archive (about 109 MiB) and checks both SHA-256 digests. For offline installation put the [pinned DLL](THIRD-PARTY.md) next to `Install.cmd`. You do not need to install a media player.
-3. Right-click an MP4 and choose **设置视频封面**. On Windows 11 try “Show more options”. You can also drop a file onto the window or press Ctrl+O.
+3. Right-click an MP4 or WMV and choose **设置视频封面**. On Windows 11 try “Show more options”. You can also drop a file onto the window or press Ctrl+O.
 4. Scrub the filmstrip. Releasing the mouse keeps the last frame previewed during the drag. A quick click without a decoded preview seeks to the chosen time. Pause and press **设为封面** or Enter to save and close. Failed writes keep the window open. **恢复自动** removes embedded artwork after confirmation and leaves the editor open. This cannot bring back replaced artwork.
 
-The top toolbar switches themes. F1 shows shortcuts. Space toggles silent playback. Arrow keys move by 1, 5 or 10 frames (default 10). Ctrl+arrows or the mouse wheel over the strip move one frame. Shift+arrows move one second. Page Up and Page Down browse MP4s in the folder.
+The top toolbar switches themes. F1 shows shortcuts. Space toggles silent playback. Arrow keys move by 1, 5 or 10 frames (default 10). Ctrl+arrows or the mouse wheel over the strip move one frame. Shift+arrows move one second. Page Up and Page Down browse MP4 and WMV files in the folder.
 
 ## Before editing
 
-FrameCover updates metadata **in place**. Back up important videos first. The selected frame becomes a JPEG up to 1280 pixels on its longer side in `moov/udta/meta/ilst/covr`. No audio or video re-encoding is involved. The index can move to the end of the file if there is insufficient space, affecting web fast start. FrameCover preserves up to 4 KiB of padding after the final explicitly sized top-level box (such as `moov`, `mdat` or `free`). The padding must consist entirely of zero bytes or entirely of ASCII whitespace (spaces, tabs, CR and LF). Only standard local MP4 layouts are supported. Fragmented files, unusual metadata and indexes over 128 MiB may be rejected. Complex timelines can affect stepping.
+**WMV files** store the selected JPEG in the ASF `WM/Picture` attribute. If the header needs more space, FrameCover asks before creating a full temporary copy in the same folder. Declining leaves the file unchanged. The output is verified before replacement and reserves 256 KiB of padding. Encrypted files, ambiguous artwork and unsupported index layouts are rejected. To see embedded art in Explorer, enable WMV and cover art in Icaros.
+
+FrameCover updates MP4 metadata **in place**. Back up important videos first. The selected frame becomes a JPEG up to 1280 pixels on its longer side in `moov/udta/meta/ilst/covr`. No audio or video re-encoding is involved. The index can move to the end of the file if there is insufficient space, affecting web fast start. FrameCover preserves up to 4 KiB of padding after the final explicitly sized top-level box (such as `moov`, `mdat` or `free`). The padding must consist entirely of zero bytes or entirely of ASCII whitespace (spaces, tabs, CR and LF). Only standard local MP4 layouts are supported. Fragmented files, unusual metadata and indexes over 128 MiB may be rejected. Complex timelines can affect stepping.
 
 Keep the writable installation folder and its `Recovery` records after an interruption. Reopen the original path using the same installation. Stop editing if recovery refuses the file. The records are not backups. Explorer may need a refresh or a thumbnail provider that reads embedded art, such as [Icaros](https://github.com/Xanashi/Icaros).
 

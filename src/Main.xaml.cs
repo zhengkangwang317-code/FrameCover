@@ -180,7 +180,7 @@ public partial class Main : Window
         if (saving || loading)
             return;
         Pause();
-        var dlg = new OpenFileDialog { Filter = "MP4 视频|*.mp4", Title = "选择要设置封面的视频", CheckFileExists = true };
+        var dlg = new OpenFileDialog { Filter = "支持的视频|*.mp4;*.wmv|MP4 视频|*.mp4|WMV 视频|*.wmv", Title = "选择要设置封面的视频", CheckFileExists = true };
         if (dlg.ShowDialog(this) == true)
             _ = LoadVideo(dlg.FileName);
     }
@@ -235,9 +235,9 @@ public partial class Main : Window
     {
         if (saving || loading || closed)
             return;
-        if (!File.Exists(path) || !Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+        if (!File.Exists(path) || !VideoFile.Supported(path))
         {
-            Info("请选择本地 MP4 视频。");
+            Info("请选择本地 MP4 或 WMV 视频。");
             return;
         }
         bool keepFilm = at.HasValue && file.Equals(path, StringComparison.OrdinalIgnoreCase) && Film.Children.Count > 0
@@ -278,7 +278,7 @@ public partial class Main : Window
             Empty.Visibility = Visibility.Collapsed;
         try
         {
-            if (Mp4.Interrupted(path))
+            if (VideoFile.Interrupted(path))
             {
                 if (MessageBox.Show(this, "上一次保存没有完成。是否用恢复记录还原保存前的封面和索引？", "恢复视频索引", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) != MessageBoxResult.Yes)
                     throw new IOException("已保留恢复记录。请重新打开此文件以恢复。");
@@ -286,7 +286,7 @@ public partial class Main : Window
                 saving = true;
                 try
                 {
-                    await Task.Run(() => Mp4.Recover(path));
+                    await Task.Run(() => VideoFile.Recover(path));
                 }
                 finally { saving = false; }
                 message = "已恢复保存前的封面和索引";
@@ -298,7 +298,7 @@ public partial class Main : Window
                 {
                     try
                     {
-                        return Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.mp4").Where(f => Path.GetExtension(f).Equals(".mp4", StringComparison.OrdinalIgnoreCase)).OrderBy(f => Path.GetFileName(f), Comparer<string>.Create(StrCmpLogicalW)).ToArray();
+                        return Directory.EnumerateFiles(Path.GetDirectoryName(path)!).Where(VideoFile.Supported).OrderBy(f => Path.GetFileName(f), Comparer<string>.Create(StrCmpLogicalW)).ToArray();
                     }
                     catch { return new[] { path }; }
                 });
@@ -307,7 +307,7 @@ public partial class Main : Window
                 return;
             var result = await Task.Run(() =>
             {
-                bool has = Mp4.HasCover(path);
+                bool has = VideoFile.HasCover(path);
                 var player = new Decoder(path);
                 try
                 {
@@ -342,7 +342,7 @@ public partial class Main : Window
             SetEditor(false);
             EmptyTitle.Text = "无法打开视频";
             EmptyText.Text = err is DllNotFoundException ? "缺少 libmpv-2.dll，请重新运行安装程序。" : err.Message;
-            Info("请尝试其他 MP4 文件。");
+            Info("请尝试其他 MP4 或 WMV 文件。");
         }
         finally { loading = false; Controls(); }
     }
@@ -638,7 +638,7 @@ public partial class Main : Window
     {
         if (saving || loading || drag || running || playing || decoder == null || stamp == null || shot == null)
             return;
-        if (remove && MessageBox.Show(this, "移除这个 MP4 的内嵌封面，恢复自动取帧？", "恢复自动缩略图", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK)
+        if (remove && MessageBox.Show(this, "移除这个视频的内嵌封面，恢复自动取帧？", "恢复自动缩略图", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK)
             return;
         var pick = shot;
         var before = stamp;
@@ -654,26 +654,37 @@ public partial class Main : Window
         {
             await Release();
             double last = -1;
-            bool moved = false;
+            bool moved = false, expanding = false, saved = true;
             await Task.Run(() =>
             {
                 byte[]? jpg = remove ? null : Decoder.Encode(pick.Image);
-                moved = Mp4.Save(path, before, jpg, p =>
+                void ProgressChanged(double p)
                 {
                     if (p - last < .012)
                         return;
                     last = p;
-                    _ = Dispatcher.InvokeAsync(() => { if (saving) { Progress.Value = p; Info(p < .35 ? "正在准备索引…" : p < .78 ? "正在写入封面…" : "正在核对索引…"); } });
-                });
+                    string label = expanding ? (p < .54 ? "正在扩展 WMV 文件头并复制视频…" : "正在校验音视频数据…")
+                        : p < .35 ? "正在准备索引…" : p < .78 ? "正在写入封面…" : "正在核对封面…";
+                    _ = Dispatcher.InvokeAsync(() => { if (saving) { Progress.Value = p; Info(label); } });
+                }
+                bool ConfirmGrowth(long bytes)
+                {
+                    expanding = Dispatcher.Invoke(() => MessageBox.Show(this,
+                        $"这个 WMV 的文件头空间不足。需要在同一目录临时写入约 {Math.Ceiling(bytes / 1048576d):N0} MB，校验后替换原文件。\n\n音视频不会重新编码。大文件可能耗时较长，是否继续？",
+                        "扩展 WMV 文件头", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
+                    return expanding;
+                }
+                if (VideoFile.IsWmv(path)) saved = Wmv.Save(path, before, jpg, ConfirmGrowth, ProgressChanged);
+                else moved = Mp4.Save(path, before, jpg, ProgressChanged);
             });
-            closeAfterSave = !remove;
-            done = "已恢复自动缩略图" + (moved ? "  ·  索引已移至片尾" : "");
+            closeAfterSave = saved && !remove;
+            done = saved ? "已恢复自动缩略图" + (moved ? "  ·  索引已移至片尾" : "") : "封面未保存";
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "未能保存封面", MessageBoxButton.OK, MessageBoxImage.Warning); done = "封面未保存"; }
         finally { saving = false; Progress.Visibility = Visibility.Collapsed; Controls(); }
         if (closeAfterSave)
         {
-            // Close only after Mp4.Save has verified the write and released the file.
+            // Close only after verifying the write and releasing the file.
             Close();
             return;
         }

@@ -2,8 +2,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Text;
 using System.Security.Cryptography;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
+using static FrameCover.VideoFile;
 namespace FrameCover;
 
 record Stamp(long Length, DateTime Changed)
@@ -288,53 +287,10 @@ static class Mp4
         Rewrite(info.meta, null, out var exists);
         return exists;
     }
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int eventId, int flags, string file, IntPtr unused);
-    public static void Refresh(string path)
-    {
-        SHChangeNotify(0x2000, 0x2005, path, IntPtr.Zero);
-    }
     // The audio and video chunks always stay at the same offsets. Only the movie
     // box and (if necessary) adjacent free space or a new tail can be changed.
     const int Limit = 128 * 1024 * 1024;
     const int PadLimit = 4 * 1024 * 1024;
-    [StructLayout(LayoutKind.Sequential)]
-    struct HandleInfo
-    {
-        public uint Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh, Volume, SizeHigh, SizeLow, Links, High, Low;
-    }
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool GetFileInformationByHandle(SafeFileHandle h, out HandleInfo info);
-    static string Identity(FileStream f)
-    {
-        if (!GetFileInformationByHandle(f.SafeFileHandle, out var x))
-            throw new IOException("无法确认文件身份，未开始写入。");
-        if (x.Links > 1)
-            throw new IOException("文件有多个硬链接，已停止保存，避免同时修改其他文件。");
-        return $"{x.Volume:X8}-{x.High:X8}{x.Low:X8}-{x.CreationHigh:X8}{x.CreationLow:X8}";
-    }
-    static string RecordPath(string path)
-    {
-        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
-        return Path.Combine(AppContext.BaseDirectory, "Recovery", hash + ".undo");
-    }
-    public static bool Interrupted(string path) => File.Exists(RecordPath(path));
-    static byte[] Get(FileStream f, long pos, int count)
-    {
-        f.Position = pos;
-        var bytes = new byte[count];
-        f.ReadExactly(bytes);
-        return bytes;
-    }
-    static void Write(FileStream f, long pos, ReadOnlySpan<byte> bytes)
-    {
-        f.Position = pos;
-        f.Write(bytes);
-    }
-    static void Verify(FileStream f, long pos, byte[] expected)
-    {
-        if (!Get(f, pos, expected.Length).AsSpan().SequenceEqual(expected))
-            throw new IOException("封面数据校验失败。");
-    }
     // Moving an index over a trailer touches two disjoint ranges. Keep the
     // original record format unless the second range is needed.
     sealed record Undo(string Id, long Length, long Position, long PlannedLength, byte[] Original, byte[] Suffix)
@@ -412,26 +368,10 @@ static class Mp4
                 throw new IOException("无法核对恢复后的索引。");
         }
     }
-    static FileStream Locked(string path)
-    {
-        var flags = File.GetAttributes(path);
-        if ((flags & (FileAttributes.ReadOnly | FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Encrypted)) != 0)
-            throw new IOException("请选择可直接写入的本地 MP4 文件。");
-        if (!Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
-            throw Bad();
-        try
-        {
-            return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.RandomAccess);
-        }
-        catch (IOException ex) when ((ex.HResult & 65535) == 32 || (ex.HResult & 65535) == 33)
-        {
-            throw new IOException("视频正被其他程序占用。请先关闭播放或预览窗口，再保存封面。", ex);
-        }
-    }
     public static void Recover(string path)
     {
         string name = RecordPath(path);
-        using (var f = Locked(path))
+        using (var f = Locked(path, ".mp4"))
         {
             var undo = Undo.Load(name, f);
             undo.Rollback(f);
@@ -458,7 +398,7 @@ static class Mp4
     {
         string name = RecordPath(path);
         bool moved;
-        using (var f = Locked(path))
+        using (var f = Locked(path, ".mp4"))
         {
             if (File.Exists(name))
                 throw new IOException("检测到上次中断的保存记录，请重新打开此文件。");
