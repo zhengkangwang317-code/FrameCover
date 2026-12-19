@@ -32,5 +32,7 @@ if ($LASTEXITCODE) { throw 'UI front index regression failed.' }
 if ($LASTEXITCODE) { throw 'UI WMV regression failed.' }
 & $exe ui-ts
 if ($LASTEXITCODE) { throw 'UI TS regression failed.' }
+& $exe ui-fragment
+if ($LASTEXITCODE) { throw 'UI fragmented MP4 regression failed.' }
 Write-Host 'All checks passed.'
 

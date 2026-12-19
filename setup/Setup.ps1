@@ -129,7 +129,7 @@ try {
     }
     if (-not $FFmpegDirectory) {
         $url = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip'
-        Write-Host "TS 转封装需要 FFmpeg 和 FFprobe，下载约 114 MiB。$url"
+        Write-Host "分片 MP4 和 TS 转封装需要 FFmpeg 和 FFprobe，下载约 114 MiB。$url"
         if ((Read-Host '允许下载？输入 Y 继续') -ne 'Y') { throw '已取消。也可将指定版本的两个程序放在安装包旁离线安装。' }
         if (-not $temp) {
             $temp = Join-Path ([IO.Path]::GetTempPath()) ('FrameCover-' + [guid]::NewGuid().ToString('N'))
@@ -147,7 +147,7 @@ try {
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("ffmpeg-9.1-essentials_build/bin/$name"),(Join-Path $temp $name))
             }
         } finally { $archive.Dispose() }
-        if (-not (Test-FrameCoverTools $temp)) { throw 'TS 转封装组件校验失败。' }
+        if (-not (Test-FrameCoverTools $temp)) { throw '转封装组件校验失败。' }
         $FFmpegDirectory = $temp
     }
     foreach ($name in $tools.Keys) {

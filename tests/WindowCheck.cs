@@ -8,7 +8,7 @@ namespace FrameCover;
 // Compiled only into the regression runner. Never open user files here.
 internal static class WindowCheck
 {
-    public static void Run(byte[] trailer, bool front = false, bool wmv = false, bool ts = false)
+    public static void Run(byte[] trailer, bool front = false, bool wmv = false, bool ts = false, bool fragment = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var root = Path.Combine(AppContext.BaseDirectory, "scratch");
@@ -16,6 +16,11 @@ internal static class WindowCheck
         var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + (ts ? ".TS" : wmv ? ".WMV" : ".mp4"));
         var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", ts ? "dual.ts" : wmv ? "sample.wmv" : front ? "front.mp4" : "tail.mp4"));
         File.WriteAllBytes(file, front ? [.. movie, .. Check.Free, .. trailer] : [.. movie, .. trailer]);
+        if (fragment)
+        {
+            Check.MakeFragment(Path.Combine(AppContext.BaseDirectory, "fixtures", "dual.ts"), file);
+            movie = File.ReadAllBytes(file);
+        }
         if (wmv)
         {
             byte[] picture;
@@ -48,7 +53,21 @@ internal static class WindowCheck
                 // Exercise the same loader as opening from Explorer.
                 await w.OpenForTest(file);
                 await Wait(() => w.SaveButton.IsEnabled);
-                if (ts && (w.Reset.IsVisible || w.SaveLabel.Text != "另存 MP4")) throw new Exception("TS actions");
+                if (w.Overwrite.IsVisible != (ts || fragment)) throw new Exception("Unexpected overwrite control");
+                if (ts || fragment)
+                {
+                    if (w.Reset.IsVisible || w.Overwrite.IsChecked != true || w.SaveLabel.Text != "转为 MP4")
+                        throw new Exception("Default remux actions");
+                    w.UpdateLayout();
+                    var toggle = w.Overwrite.TranslatePoint(new Point(), w.Playback);
+                    if (w.Transport.TranslatePoint(new Point(w.Transport.ActualWidth, 0), w.Playback).X > toggle.X ||
+                        toggle.X + w.Overwrite.ActualWidth > w.FrameChoices.TranslatePoint(new Point(), w.Playback).X ||
+                        w.FrameChoices.TranslatePoint(new Point(w.FrameChoices.ActualWidth, 0), w.Playback).X > w.Playback.ActualWidth + 1)
+                        throw new Exception("Frame choices overlap");
+                    w.Overwrite.IsChecked = false;
+                    w.Overwrite.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    if (w.SaveLabel.Text != "另存 MP4") throw new Exception("Keep original action");
+                }
                 Click(w.ThemeButton);
                 Click(w.ThemeButton);
                 var choices = ((StackPanel)w.FrameChoices.Child).Children.Cast<RadioButton>().ToList();
@@ -63,11 +82,11 @@ internal static class WindowCheck
                 }
                 Click(w.SaveButton);
                 await Wait(() => closed);
-                if (ts)
+                if (ts || fragment)
                 {
-                    if (!File.ReadAllBytes(file).SequenceEqual(movie)) throw new Exception("TS modified");
+                    if (!File.ReadAllBytes(file).SequenceEqual(movie)) throw new Exception("Source modified");
                     File.Delete(file);
-                    file = Path.ChangeExtension(file, ".mp4");
+                    file = ts ? Path.ChangeExtension(file, ".mp4") : Path.ChangeExtension(file, null) + " (封面).mp4";
                 }
                 if (!VideoFile.HasCover(file)) throw new Exception("Closed without embedded artwork");
                 if (!File.ReadAllBytes(file).AsSpan().EndsWith(trailer)) throw new Exception("Lost trailing padding");

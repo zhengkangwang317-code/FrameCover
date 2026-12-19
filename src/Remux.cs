@@ -4,16 +4,16 @@ using System.Text.Json;
 using static FrameCover.VideoFile;
 namespace FrameCover;
 
-// A TS is always read-only here. Only publish a new MP4 after every stream
+// Inputs are read-only here. Only publish a new MP4 after every stream
 // and the embedded JPEG have passed verification.
-internal static class TsExport
+internal static class Remux
 {
     static InvalidDataException InvalidTs() => new("请选择完整、未加密的 MPEG-TS 视频。原文件未改动。");
     static InvalidDataException Mismatch() => new("转封装前后的音视频轨道或数据包数量不一致，已停止导出。");
     static string Tool(string name)
     {
         string path = Path.Combine(AppContext.BaseDirectory, name + ".exe");
-        if (!File.Exists(path)) throw new IOException("TS 导出需要 FFmpeg 和 FFprobe。请重新运行安装程序并安装 TS 组件。");
+        if (!File.Exists(path)) throw new IOException("转封装需要 FFmpeg 和 FFprobe。请重新运行安装程序。");
         return path;
     }
 
@@ -33,21 +33,24 @@ internal static class TsExport
     }
     internal static void CheckSource(string path)
     {
-        using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        PacketSize(f);
+        if (IsTs(path))
+        {
+            using var f = File.OpenRead(path);
+            PacketSize(f);
+        }
         Tool("ffmpeg");
         Tool("ffprobe");
     }
     static void Feed(FileStream file, Stream pipe, int size, bool validate, Action<double> progress, CancellationToken token)
     {
         file.Position = 0;
-        byte[] block = new byte[size * 2048];
+        byte[] block = new byte[size == 0 ? 393216 : size * 2048];
         while (file.Position < file.Length)
         {
             token.ThrowIfCancellationRequested();
             int n = (int)Math.Min(block.Length, file.Length - file.Position);
             file.ReadExactly(block, 0, n);
-            if (validate)
+            if (validate && size != 0)
             {
                 for (int i = size == 192 ? 4 : 0; i < n; i += size)
                 {
@@ -134,7 +137,7 @@ internal static class TsExport
             result.Add(new(type, codec, Value("width"), Value("height"), Value("sample_rate"), Value("channels"), packets));
         }
         if (result.Count(t => t.Type == "video") != 1)
-            throw new InvalidDataException("仅支持包含一条视频轨和零条或多条音轨的 TS。");
+            throw new InvalidDataException("仅支持包含一条视频轨和零条或多条音轨的视频。");
         if (mp4 && covers != 1) throw Mismatch();
         return result.ToArray();
     }
@@ -149,13 +152,27 @@ internal static class TsExport
             || File.Exists(path) || Directory.Exists(path) || Interrupted(path))
             throw new IOException("请选择一个尚不存在且没有待恢复记录的 MP4 文件名。");
     }
-    internal static void Save(string path, string output, Stamp before, byte[] jpeg, Action<double> progress, CancellationToken token)
+    internal static string OutputName(string path)
+    {
+        if (IsTs(path)) return Path.ChangeExtension(path, ".mp4");
+        string stem = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path));
+        for (int n = 1; n < 10000; n++)
+        {
+            string candidate = stem + (n == 1 ? " (封面)" : $" (封面 {n})") + ".mp4";
+            if (!File.Exists(candidate) && !Directory.Exists(candidate) && !Interrupted(candidate)) return candidate;
+        }
+        throw new IOException("无法生成不重复的导出文件名。");
+    }
+    internal static string? Save(string path, string output, Stamp before, byte[] jpeg, Action<double> progress,
+        CancellationToken token, bool overwrite = false, Func<string, bool>? recycle = null, string? expectedId = null)
     {
         path = Path.GetFullPath(path);
         output = Path.GetFullPath(output);
         CheckOutput(output);
-        using var source = Locked(path, ".ts");
+        bool ts = IsTs(path);
+        using var source = Locked(path, ts ? ".ts" : ".mp4", readOnly: true);
         string id = Identity(source);
+        if (expectedId != null && expectedId != id) throw new IOException("文件已被替换，请重新打开。");
         void CheckSourceStamp()
         {
             if (source.Length != before.Length || File.GetLastWriteTimeUtc(source.SafeFileHandle) != before.Changed ||
@@ -163,33 +180,56 @@ internal static class TsExport
                 throw new IOException("文件状态已改变或有待恢复记录，请重新打开。");
         }
         CheckSourceStamp();
-        int size = PacketSize(source);
-        var original = Tracks(Run("ffprobe", [.. Probe, "-protocol_whitelist", "pipe", "-f", "mpegts", "-i", "pipe:0"],
+        if (!ts && !Mp4.IsFragmented(source)) throw new InvalidDataException("只允许转封装 TS 和分片 MP4。");
+        int size = ts ? PacketSize(source) : 0;
+        string[] input = ts ? ["-f", "mpegts"] : ["-f", "mov", "-enable_drefs", "0"];
+        string[] hashes = ts ? [] : ["-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "sha256", "pipe:1"];
+        var original = Tracks(Run("ffprobe", [.. Probe, "-protocol_whitelist", "pipe", .. input, "-i", "pipe:0"],
             source, size, p => progress(p * .30), token), false);
         string temp = Path.Combine(Path.GetDirectoryName(output)!, ".framecover-" + Guid.NewGuid().ToString("N") + ".part.mp4");
+        string outputId;
+        Stamp after;
         try
         {
-            Run("ffmpeg", ["-nostdin", "-n", "-v", "error", "-xerror", "-abort_on", "empty_output+empty_output_stream",
-                "-protocol_whitelist", "pipe", "-err_detect", "explode", "-f", "mpegts", "-i", "pipe:0",
-                "-map", "0", "-c", "copy", "-f", "mp4", temp], source, size, p => progress(.30 + .58 * p), token);
+            string payload = Run("ffmpeg", ["-nostdin", "-n", "-v", "error", "-xerror", "-abort_on", "empty_output+empty_output_stream",
+                "-protocol_whitelist", "pipe", "-err_detect", "explode", .. input, "-i", "pipe:0",
+                "-map", "0", "-c", "copy", "-f", "mp4", temp, .. hashes], source, size, p => progress(.30 + .58 * p), token);
             token.ThrowIfCancellationRequested();
             progress(.90);
             token.ThrowIfCancellationRequested();
             Mp4.Save(temp, Stamp.Read(temp), jpeg);
-            if (!Mp4.HasCover(temp)) throw Mismatch();
+            using var verified = File.Open(temp, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            Identity(verified);
+            after = Stamp.Read(temp);
+            if (!Mp4.HasExactCover(temp, jpeg)) throw Mismatch();
             var check = Tracks(Run("ffprobe", [.. Probe, "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0",
                 "-ignore_editlist", "1", "-i", temp], null, 0, progress, token), true);
             if (!original.SequenceEqual(check)) throw Mismatch();
+            if (!ts)
+            {
+                progress(.95);
+                var written = Run("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+                    "-f", "mov", "-enable_drefs", "0", "-ignore_editlist", "1", "-i", temp, "-map", "0",
+                    "-map", "-0:v:disp:attached_pic?", "-c", "copy", "-f", "streamhash", "-hash", "sha256", "pipe:1"],
+                    null, 0, progress, token);
+                if (payload.Length == 0 || payload != written) throw Mismatch();
+            }
             progress(.99);
             CheckSourceStamp();
             CheckOutput(output);
             token.ThrowIfCancellationRequested();
             File.Move(temp, output, overwrite: false);
+            // NTFS can inherit a previous file's creation time on rename.
+            // Capture the final identity from the same verified handle.
+            outputId = Identity(verified);
         }
         finally
         {
             if (File.Exists(temp)) File.Delete(temp);
         }
         Refresh(output);
+        if (!overwrite) return null;
+        source.Dispose();
+        return RecycleOriginal.Finish(path, output, before, id, after, outputId, recycle);
     }
 }

@@ -39,7 +39,7 @@ static partial class Check
             }
         }
         void Export(Action<double>? progress = null, CancellationToken token = default) =>
-            TsExport.Save(path, output, Stamp.Read(path), jpeg, progress ?? (_ => { }), token);
+            Remux.Save(path, output, Stamp.Read(path), jpeg, progress ?? (_ => { }), token);
         void Reject(Action test)
         {
             try { test(); throw new Exception("Unexpected TS success"); }
@@ -54,7 +54,7 @@ static partial class Check
             Assert(cts.IsCancellationRequested && !File.Exists(output) && Stamp.Read(path) == stamp, "TS cancellation");
         }
         using (var held = File.OpenRead(path)) Reject(() => Export());
-        Reject(() => TsExport.Save(path, output, stamp with { Length = stamp.Length + 1 }, jpeg, _ => { }, default));
+        Reject(() => Remux.Save(path, output, stamp with { Length = stamp.Length + 1 }, jpeg, _ => { }, default));
         Reject(() => Export(p => { if (p == .99) File.WriteAllText(output, "reserved"); }));
         Assert(File.ReadAllText(output) == "reserved", "TS racing destination");
         Reject(() => Export());

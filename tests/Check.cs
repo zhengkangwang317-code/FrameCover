@@ -199,10 +199,15 @@ static partial class Check
         var jpg = Frame(tail, 6.2);
         var other = Frame(tail, 1.3);
         var wmv = Path.Combine(fixtures, "sample.wmv");
-        if (args.Length == 1 && args[0] == "ui-ts")
+        if (args.Length == 1 && args[0] is "ui-ts" or "ui-fragment")
         {
-            WindowCheck.Run([], ts: true);
+            WindowCheck.Run([], ts: args[0] == "ui-ts", fragment: args[0] == "ui-fragment");
             return;
+        }
+        if (args.Length == 0 || args[0] is "large" or "fragment" or "recycle")
+        {
+            CheckRemux(root, Path.Combine(fixtures, "dual.ts"), jpg, args.Contains("recycle"));
+            if (args.Length != 0 && args[0] != "large") return;
         }
         if (args.Length == 0 || args[0] is "large" or "ts")
         {

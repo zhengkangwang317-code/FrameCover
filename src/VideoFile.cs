@@ -10,10 +10,21 @@ static class VideoFile
     public static bool IsWmv(string path) => Path.GetExtension(path).Equals(".wmv", StringComparison.OrdinalIgnoreCase);
     public static bool IsTs(string path) => Path.GetExtension(path).Equals(".ts", StringComparison.OrdinalIgnoreCase);
     public static bool Supported(string path) => IsTs(path) || IsWmv(path) || Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
+    public static bool NeedsRemux(string path)
+    {
+        if (IsWmv(path)) return false;
+        if (!IsTs(path))
+        {
+            using var f = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (!Mp4.IsFragmented(f)) return false;
+        }
+        Remux.CheckSource(path);
+        return true;
+    }
     public static bool HasCover(string path)
     {
         if (!IsTs(path)) return IsWmv(path) ? Wmv.HasCover(path) : Mp4.HasCover(path);
-        TsExport.CheckSource(path);
+        Remux.CheckSource(path);
         return false;
     }
     public static void Recover(string path)
@@ -34,11 +45,11 @@ static class VideoFile
     }
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetFileInformationByHandle(SafeFileHandle h, out HandleInfo info);
-    internal static string Identity(FileStream f)
+    internal static string Identity(FileStream f, bool withSafetyLink = false)
     {
         if (!GetFileInformationByHandle(f.SafeFileHandle, out var x))
             throw new IOException("无法确认文件身份，未开始写入。");
-        if (x.Links > 1)
+        if (x.Links != (withSafetyLink ? 2 : 1))
             throw new IOException("文件有多个硬链接，已停止保存，避免同时修改其他文件。");
         return $"{x.Volume:X8}-{x.High:X8}{x.Low:X8}-{x.CreationHigh:X8}{x.CreationLow:X8}";
     }
@@ -65,7 +76,7 @@ static class VideoFile
         if (!Get(f, pos, expected.Length).AsSpan().SequenceEqual(expected))
             throw new IOException("封面数据校验失败。");
     }
-    internal static FileStream Locked(string path, string extension)
+    internal static FileStream Locked(string path, string extension, bool readOnly = false)
     {
         var flags = File.GetAttributes(path);
         if ((flags & (FileAttributes.ReadOnly | FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Encrypted)) != 0)
@@ -74,7 +85,7 @@ static class VideoFile
             throw new InvalidDataException("视频格式不匹配。");
         try
         {
-            if (IsTs(path))
+            if (IsTs(path) || readOnly)
                 return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 65536, FileOptions.SequentialScan);
             return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.RandomAccess);
         }

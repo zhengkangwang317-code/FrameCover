@@ -111,7 +111,7 @@ static class Mp4
         return raw;
     }
     static byte[] Raw(byte[] b, Box x) => b.AsSpan(x.At, x.Count).ToArray();
-    static byte[] Rewrite(byte[] b, byte[]? jpeg, out bool exists)
+    static byte[] Rewrite(byte[] b, byte[]? jpeg, out bool exists, bool inspectFragments = false)
     {
         bool found = false;
         byte[] Visit(Box? parent, int level)
@@ -122,7 +122,8 @@ static class Mp4
             // An unbounded child would swallow newly appended sibling boxes.
             if (items.Any(c => U32(b, c.At) == 0))
                 throw Bad();
-            if (items.Count(c => c.Id == target) > 1 || items.Any(c => c.Id is "cmov" or "mvex"))
+            if (items.Count(c => c.Id == target) > 1 || items.Any(c => c.Id == "cmov" ||
+                (c.Id == "mvex" && !(inspectFragments && level == 0))))
                 throw Bad();
             var match = items.FindIndex(c => c.Id == target);
             if (level == 2)
@@ -164,6 +165,41 @@ static class Mp4
         var edited = Visit(root, 0);
         exists = found;
         return edited;
+    }
+    // This check only enables the separate remux path. Read/Save still refuse
+    // every fragmented layout for in-place updates.
+    internal static bool IsFragmented(FileStream f)
+    {
+        var boxes = Boxes(f, 0, f.Length, topLevel: true);
+        if (!boxes.Any(b => b.Id == "moof")) return false;
+        if (boxes.Count(b => b.Id == "moov") != 1 || boxes.Count(b => b.Id == "ftyp") != 1 ||
+            boxes.Any(b => b.Id is "meta" or "pssh" or "uuid")) throw Bad();
+        var movie = boxes.Single(b => b.Id == "moov");
+        if (movie.Size > Limit || movie.Pos > boxes.First(b => b.Id == "moof").Pos) throw Bad();
+        byte[] meta = Get(f, movie.Pos, movie.Count);
+        var root = Boxes(new MemoryStream(meta, false), 0, meta.Length).Single();
+        var children = Children(meta, root);
+        if (children.Count(b => b.Id == "mvex") != 1 || !children.Any(b => b.Id == "trak") ||
+            children.Any(b => b.Id is "pssh" or "uuid" or "meta")) throw Bad();
+        Rewrite(meta, null, out _, inspectFragments: true);
+        bool needsMedia = false;
+        foreach (var box in boxes)
+        {
+            if (box.Id == "mdat") needsMedia = false;
+            if (box.Id != "moof") continue;
+            if (needsMedia || box.Size > Limit) throw Bad();
+            needsMedia = true;
+            var fields = Boxes(f, box.Pos + box.Header, box.End);
+            if (fields.Count(b => b.Id == "mfhd") != 1 || !fields.Any(b => b.Id == "traf")) throw Bad();
+            foreach (var traf in fields.Where(b => b.Id == "traf"))
+            {
+                var parts = Boxes(f, traf.Pos + traf.Header, traf.End);
+                if (parts.Count(b => b.Id == "tfhd") != 1 || !parts.Any(b => b.Id == "trun") ||
+                    parts.Any(b => b.Id is "senc" or "saiz" or "saio" or "uuid")) throw Bad();
+            }
+        }
+        if (needsMedia) throw Bad();
+        return true;
     }
     static (List<Box> all, Box movie, byte[] meta, byte[] trailer) Read(FileStream f)
     {
@@ -279,6 +315,13 @@ static class Mp4
             };
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException or OverflowException or IndexOutOfRangeException or InvalidDataException) { return null; }
+    }
+    internal static bool HasExactCover(string path, byte[] jpeg)
+    {
+        using var f = File.OpenRead(path);
+        var info = Read(f);
+        var expected = Rewrite(info.meta, jpeg, out bool found);
+        return found && info.meta.AsSpan().SequenceEqual(expected);
     }
     public static bool HasCover(string path)
     {

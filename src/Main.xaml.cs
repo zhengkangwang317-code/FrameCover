@@ -16,12 +16,28 @@ public partial class Main : Window
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool SetDllDirectory(string dir);
     int frameStep = 10;
-    string Hint => VideoFile.IsTs(file)
-        ? $"保留原 TS  ·  输出  {Path.GetFileNameWithoutExtension(file)}.mp4"
+    bool remux;
+    string? sourceId;
+    string Hint => remux
+        ? (VideoFile.IsTs(file) ? "TS → MP4" : "分片 MP4 → 普通 MP4") +
+          (Overwrite.IsChecked == true ? "  ·  校验后原文件移入回收站" : "  ·  保留原文件，另存 MP4")
         : $"← →  移动 {frameStep} 帧     ·     Ctrl + ← →  微调 1 帧";
-    CancellationTokenSource? export;
-    void CancelTs(object s, RoutedEventArgs e)
+    void ShowSaveMode()
     {
+        Overwrite.Visibility = remux ? Visibility.Visible : Visibility.Collapsed;
+        Reset.Visibility = remux ? Visibility.Collapsed : Visibility.Visible;
+        SaveLabel.Text = remux ? (Overwrite.IsChecked == true ? "转为 MP4" : "另存 MP4") : "设为封面";
+        SaveButton.ToolTip = remux ? Hint + "   Enter" : "保存到当前视频并关闭窗口   Enter";
+    }
+    void OverwriteChanged(object s, RoutedEventArgs e)
+    {
+        ShowSaveMode();
+        Info(Hint);
+    }
+    CancellationTokenSource? export;
+    void CancelExportClick(object s, RoutedEventArgs e)
+    {
+        if (!CancelExport.IsEnabled) return;
         export?.Cancel();
         CancelExport.IsEnabled = false;
         Info("正在取消导出…");
@@ -179,6 +195,7 @@ public partial class Main : Window
         PrevButton.IsEnabled = ready && ix > 0;
         NextButton.IsEnabled = ready && ix >= 0 && ix < list.Length - 1;
         FrameChoices.IsEnabled = ready;
+        Overwrite.IsEnabled = ok;
         Transport.IsEnabled = ok;
         Track.IsEnabled = ok;
         SaveButton.IsEnabled = ok && !running && !drag && shot != null && !playing;
@@ -264,9 +281,9 @@ public partial class Main : Window
         path = Path.GetFullPath(path);
         file = path;
         bool ts = VideoFile.IsTs(path);
-        SaveLabel.Text = ts ? "另存 MP4" : "设为封面";
-        SaveButton.ToolTip = ts ? "无损转封装并设置封面，保留原 TS   Enter" : "保存到当前视频并关闭窗口   Enter";
-        Reset.Visibility = ts ? Visibility.Collapsed : Visibility.Visible;
+        remux = false;
+        sourceId = null;
+        ShowSaveMode();
         NameText.Text = Path.GetFileName(path);
         NameText.ToolTip = path;
         Title = NameText.Text + " · FrameCover";
@@ -321,12 +338,19 @@ public partial class Main : Window
                 return;
             var result = await Task.Run(() =>
             {
-                bool has = VideoFile.HasCover(path);
+                bool convert = VideoFile.NeedsRemux(path);
+                bool has = !convert && VideoFile.HasCover(path);
+                string? id = null;
+                if (convert)
+                {
+                    using var input = File.OpenRead(path);
+                    id = VideoFile.Identity(input);
+                }
                 var player = new Decoder(path);
                 try
                 {
                     var frame = at.HasValue ? player.At(at.Value) : player.Capture();
-                    return (player, frame, has);
+                    return (player, frame, has, convert, id);
                 }
                 catch { player.Dispose(); throw; }
             });
@@ -336,6 +360,9 @@ public partial class Main : Window
                 return;
             }
             decoder = result.player;
+            remux = result.convert;
+            sourceId = result.id;
+            ShowSaveMode();
             duration = decoder.Duration;
             covered = result.has;
             SetEditor(true);
@@ -606,7 +633,7 @@ public partial class Main : Window
         }
         if (export != null && e.Key == Key.Escape)
         {
-            CancelTs(s, e);
+            CancelExportClick(s, e);
             e.Handled = true;
             return;
         }
@@ -663,10 +690,12 @@ public partial class Main : Window
         var pick = shot;
         var before = stamp;
         string path = file;
-        bool ts = VideoFile.IsTs(path);
-        if (ts && remove) return;
-        string output = Path.ChangeExtension(path, ".mp4");
-        if (ts && (File.Exists(output) || Directory.Exists(output)))
+        if (remux && remove) return;
+        bool overwrite = remux && Overwrite.IsChecked == true;
+        string output;
+        try { output = remux ? Remux.OutputName(path) : path; }
+        catch (Exception ex) { Info(ex.Message); return; }
+        if (remux && (File.Exists(output) || Directory.Exists(output)))
         {
             Info("同名 MP4 已存在，请选择其他文件名。");
             var dialog = new SaveFileDialog
@@ -679,7 +708,7 @@ public partial class Main : Window
             if (dialog.ShowDialog(this) != true) return;
             output = dialog.FileName;
         }
-        if (ts)
+        if (remux)
         {
             export = new CancellationTokenSource();
             SaveButton.Visibility = Visibility.Collapsed;
@@ -688,7 +717,7 @@ public partial class Main : Window
         }
         saving = true;
         Controls();
-        Info(ts ? "正在检查 TS 音视频轨道…" : "正在快速保存…");
+        Info(remux ? "正在检查音视频轨道…" : "正在快速保存…");
         Progress.Value = 0;
         Progress.Visibility = Visibility.Visible;
         string done = "";
@@ -698,6 +727,7 @@ public partial class Main : Window
             await Release();
             double last = -1;
             bool moved = false, expanding = false, saved = true;
+            string? notice = null;
             await Task.Run(() =>
             {
                 byte[]? jpg = remove ? null : Decoder.Encode(pick.Image);
@@ -706,7 +736,16 @@ public partial class Main : Window
                     if (p - last < .012)
                         return;
                     last = p;
-                    string label = ts ? (p < .3 ? "正在检查 TS 音视频轨道…" : p < .89 ? "正在无损转封装…" : "正在校验轨道和封面…")
+                    if (remux && p >= .99)
+                    {
+                        Dispatcher.Invoke(() =>
+                        {
+                            CancelExport.IsEnabled = false;
+                            Info(overwrite ? "校验完成，正在保存并回收原文件…" : "校验完成，正在保存…");
+                        });
+                        return;
+                    }
+                    string label = remux ? (p < .3 ? "正在检查音视频轨道…" : p < .89 ? "正在无损转封装…" : "正在校验轨道和封面…")
                         : expanding ? (p < .54 ? "正在扩展 WMV 文件头并复制视频…" : "正在校验音视频数据…")
                         : p < .35 ? "正在准备索引…" : p < .78 ? "正在写入封面…" : "正在核对封面…";
                     _ = Dispatcher.InvokeAsync(() => { if (saving) { Progress.Value = p; Info(label); } });
@@ -718,15 +757,16 @@ public partial class Main : Window
                         "扩展 WMV 文件头", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
                     return expanding;
                 }
-                if (ts) TsExport.Save(path, output, before, jpg!, ProgressChanged, export!.Token);
+                if (remux) notice = Remux.Save(path, output, before, jpg!, ProgressChanged, export!.Token, overwrite, expectedId: sourceId);
                 else if (VideoFile.IsWmv(path)) saved = Wmv.Save(path, before, jpg, ConfirmGrowth, ProgressChanged);
                 else moved = Mp4.Save(path, before, jpg, ProgressChanged);
             });
             closeAfterSave = saved && !remove;
+            if (notice != null) MessageBox.Show(this, notice, "已另存 MP4", MessageBoxButton.OK, MessageBoxImage.Warning);
             done = saved ? "已恢复自动缩略图" + (moved ? "  ·  索引已移至片尾" : "") : "封面未保存";
         }
-        catch (OperationCanceledException) when (ts) { done = "已取消导出，原 TS 已保留"; }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, ts ? "未能导出 MP4" : "未能保存封面", MessageBoxButton.OK, MessageBoxImage.Warning); done = "封面未保存"; }
+        catch (OperationCanceledException) when (remux) { done = "已取消导出，原文件已保留"; }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, remux ? "未能导出 MP4" : "未能保存封面", MessageBoxButton.OK, MessageBoxImage.Warning); done = "封面未保存"; }
         finally
         {
             export?.Dispose();

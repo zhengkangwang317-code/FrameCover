@@ -1,10 +1,10 @@
 <h1 align="center">FrameCover</h1>
 
-<p align="center">右键 MP4、WMV 设置封面，或将 TS 无损转封装为带封面的 MP4。</p>
+<p align="center">右键设置视频封面，支持普通 MP4、WMV，以及分片 MP4 和 TS 的无损转封装。</p>
 
 <p align="center">
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.5.0/FrameCover-1.5.0-win-x64.zip"><strong>下载 Windows x64 版 · v1.5.0</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.5.0">发行说明</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.6.0/FrameCover-1.6.0-win-x64.zip"><strong>下载 Windows x64 版 · v1.6.0</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.6.0">发行说明</a> &nbsp;·&nbsp;
   <a href="README.en.md">English</a>
 </p>
 
@@ -15,22 +15,22 @@
   </picture>
 </p>
 
-FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用方向键按 **1、5 或 10 帧**微调。MP4 和文件头空间足够的 WMV 支持原地更新封面。两种格式均无需重新编码。校验成功后窗口自动关闭，原来的默认播放器保持不变。
+FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用方向键按 **1、5 或 10 帧**微调。普通 MP4 和文件头空间足够的 WMV 支持原地更新封面。两种格式均无需重新编码。校验成功后窗口自动关闭，原来的默认播放器保持不变。
 
 [深色界面](docs/dark.png) · [浅色界面](docs/light.png) · [测试记录](docs/TESTS.md) · [更新记录](CHANGELOG.md)
 
 ## 开始使用
 
-编辑 MP4 或 WMV 时可直接更新原文件。处理 [TS 视频](#ts-视频导出)时会生成新的 MP4，保留原 TS。
+**转封装默认会回收源文件。** 处理[分片 MP4 和 TS](#分片-mp4-和-ts-转封装)时，程序会先生成并校验新的 MP4，再将原件移入回收站。想同时保留两个文件，请取消勾选帧数左侧的「覆盖原文件」。
 
-> **请先备份重要视频。** MP4 和 WMV 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.5.0/SHA256SUMS.txt) 核对下载文件。
+> **请先备份重要视频。** MP4 和 WMV 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.6.0/SHA256SUMS.txt) 核对下载文件。
 
 需要 Windows x64 和 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)。当前界面为简体中文，预览静音。无需安装独立播放器。
 
-1. 完整解压 `FrameCover-1.5.0-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
+1. 完整解压 `FrameCover-1.6.0-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
 2. 安装器会检查本机是否有匹配的解码库。没有时，会先征求许可，再从上游下载约 109 MiB 的压缩包并校验。离线安装可先把[指定版本](THIRD-PARTY.md)的 `libmpv-2.dll`、`ffmpeg.exe` 和 `ffprobe.exe` 放在 `Install.cmd` 旁。缺少后两个组件时，安装器还会询问是否下载约 114 MiB 的 FFmpeg 压缩包。
 3. 在资源管理器里右键本地 MP4 或 WMV，选择 **设置视频封面**。也可从开始菜单打开「视频封面」，拖入文件。部分 Windows 11 系统需要展开「显示更多选项」。
-4. 拖动下方时间轴，松手保留已显示的画面。第一次解码完成前快速点按会定位到所点位置。暂停后点击 **设为封面**。若写入失败，窗口保留并提示原因。
+4. 拖动下方时间轴，松手保留已显示的画面。第一次解码完成前快速点按会定位到所点位置。暂停后，普通 MP4 和 WMV 点击 **设为封面**，分片 MP4 和 TS 点击 **转为 MP4** 或 **另存 MP4**。若写入失败，窗口保留并提示原因。
 
 右上角切换深浅主题，程序会记住主题和窗口位置、大小。**恢复自动** 删除内嵌封面并保留窗口。已替换的旧封面无法通过此按钮找回。
 
@@ -57,7 +57,7 @@ FrameCover 将选中的画面保存为 JPEG，最长边不超过 1280 像素。�
 - 最后一个完整且长度明确的顶层数据块（如 `moov`、`mdat`、`free`）后允许最多 4 KiB 的纯零填充或纯空白（空格、制表符、回车、换行）。两种填充不能混用。保存封面时原样保留。
 
 - **会直接修改原文件**。重要视频请先备份。片头空间不足时索引可能移到片尾，影响网页渐进播放。需要保留 Fast Start 的文件请在副本上操作。
-- 面向普通本地 MP4。分片 MP4、某些特殊元数据布局、超过 128 MiB 的索引和无法解码的文件可能被拒绝。占用中、只读、具有多个硬链接或无法独占写入的文件无法保存。复杂编辑列表和多视频轨可能影响步进精度。
+- 原地保存仅适用于普通本地 MP4。分片 MP4 走独立转封装流程。某些特殊元数据布局、超过 128 MiB 的索引和无法解码的文件可能被拒绝。占用中、只读、具有多个硬链接或无法独占写入的文件无法保存。复杂编辑列表和多视频轨可能影响步进精度。
 - 原地保存前将待覆盖的原始区域写入安装目录的 `Recovery`。正常完成后自动清理。若异常退出，请保留该目录和视频原路径，使用同一安装位置重新打开，按提示恢复。若校验失败，保留两者并停止写入。此记录不能代替备份。
 - 安装在可写目录。窗口和主题设置分别保存在 `window.txt`、`theme.txt`。运行安装目录中的 `Uninstall.cmd` 移除程序、对应的右键菜单和开始菜单快捷方式，保留个人设置。卸载不会移除已经写进视频的封面。
 
@@ -68,13 +68,16 @@ FrameCover 将选中的画面保存为 JPEG，最长边不超过 1280 像素。�
 - 加密、直播流、不明确的多张图片、结构异常和部分特殊索引暂不支持。部分 WMV 的寻址与倒退速度取决于解码器和关键帧间隔。
 - 资源管理器可用 Icaros 显示内嵌封面，需启用 `.wmv` 和封面选项。安装器会添加右键菜单和快捷方式，保留你的默认播放器和缩略图设置。
 
-## TS 视频导出
+## 分片 MP4 和 TS 转封装
 
-1. 安装 1.5.0 时按提示获取 [FFmpeg 和 FFprobe](THIRD-PARTY.md)。离线安装可将指定版本的两个程序放在安装脚本旁，或用 `-FFmpegDirectory` 指定所在目录。
-2. 右键本地 `.ts` 视频选「TS 视频转 MP4 并设置封面」，或将文件拖入窗口。选帧后点击「另存 MP4」或按 Enter。
-3. 默认在同目录生成同名 MP4。文件名冲突时另选新名称，不会覆盖原文件。导出中可点击「取消导出」或按 Esc。
+1. 安装时按提示获取 [FFmpeg 和 FFprobe](THIRD-PARTY.md)。离线安装可将指定版本的两个程序放在安装脚本旁，或用 `-FFmpegDirectory` 指定所在目录。
+2. 右键分片 MP4 选择「设置视频封面」，或右键 TS 选择「TS 视频转 MP4 并设置封面」。也可将视频拖入窗口。
+3. 帧数选项左侧的 **覆盖原文件** 默认勾选。选帧后点击「转为 MP4」或按 Enter。源文件在导出校验通过后移入回收站。分片 MP4 沿用原文件名，TS 改用同名 MP4，遇到已有 MP4 时需另选名称。
+4. 取消勾选后点击「另存 MP4」即可保留原件。分片 MP4 的新文件名带有「 (封面)」，重名时自动编号。导出期间可按 Esc 取消。
 
-TS 只读。导出需要约一个视频大小的额外空间。程序先检查传输包和轨道，直接复制音视频流，将所选帧写成内嵌 JPEG。校验通过才移到目标路径，成功后自动关闭。异常断电可能留下 `.framecover-*.part.mp4` 临时文件。
+请预留一个完整 MP4 的磁盘空间。程序直接复制兼容的音视频流，嵌入所选 JPEG，并核对轨道、包数及封面。分片 MP4 还会比对每条音视频轨的压缩数据。普通 MP4 和 WMV 沿用原有保存方式。转封装可能改变时间基、容器标签及索引布局。
+
+覆盖要求本地固定磁盘支持临时硬链接和回收站。回收不可用时程序会保留源文件和已验证的 MP4 并提示。回收站内的原件仍占空间。异常退出后请保留 `.framecover-*.original.*` 安全链接及原文件，确认文件完整前不要清理。未完成的输出可能使用 `.framecover-*.part.mp4` 文件名。
 
 支持普通未加密的单节目 TS，含一条视频轨和零条或多条兼容音轨。独立字幕、数据轨、多节目、加密或不兼容的编码会阻止导出。时间基、起始时间和容器元数据可能变化。转换后的封面可按普通 MP4 的方式更换。
 
