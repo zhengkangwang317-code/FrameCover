@@ -3,8 +3,8 @@
 <p align="center">右键设置 MP4、MKV 和 WMV 封面，支持分片 MP4 和 TS 的无损转封装。</p>
 
 <p align="center">
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.8.0/FrameCover-1.8.0-win-x64.zip"><strong>下载 Windows x64 版 · v1.8.0</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.8.0">发行说明</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.9.0/FrameCover-1.9.0-win-x64.zip"><strong>下载 Windows x64 版 · v1.9.0</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.9.0">发行说明</a> &nbsp;·&nbsp;
   <a href="README.en.md">English</a>
 </p>
 
@@ -21,15 +21,17 @@ FrameCover 是一款 Windows 视频封面工具。拖动时间轴找画面，用
 
 ## 开始使用
 
-1.8.0 新增 [MKV 内嵌封面](#mkv-内嵌封面)，并支持保留 [MP4 的 `mdta` 元数据](#mp4-限制与文件恢复)。
+**FrameCover 1.9.0** 会按文件内容识别 MP4、MKV、WMV 和 MPEG-TS。后缀错误或缺失时，可直接拖入文件，或在打开窗口选择「所有文件（按内容识别）」。右键菜单与同目录切换仍按四种常用扩展名筛选。
+
+如果名为 `示例.mp4` 的视频实际是 TS，底部会显示「TS → MP4」。勾选覆盖时，校验并成功回收原件后，新 MP4 使用原文件名。取消勾选则另存为 `示例 (封面).mp4`，重名时自动加序号。直接嵌入封面不会更改扩展名。
 
 **转封装默认会回收源文件。** 处理[分片 MP4 和 TS](#分片-mp4-和-ts-转封装)，或打开后显示「转封装」的 `mdta` 视频时，程序会先生成并校验新的 MP4，再将原件移入回收站。想同时保留两个文件，请取消勾选帧数左侧的「覆盖原文件」。
 
-> **请先备份重要视频。** MP4、MKV 和 WMV 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.8.0/SHA256SUMS.txt) 核对下载文件。
+> **请先备份重要视频。** MP4、MKV 和 WMV 快速保存会直接修改原文件。安装脚本和程序尚未签名，可用 [SHA-256 校验值](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.9.0/SHA256SUMS.txt) 核对下载文件。
 
 需要 Windows x64 和 [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0)。当前界面为简体中文，预览静音。无需安装独立播放器。
 
-1. 完整解压 `FrameCover-1.8.0-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
+1. 完整解压 `FrameCover-1.9.0-win-x64.zip`，双击 `Install.cmd`。默认使用 `D:\Programs\FrameCover`，没有 D 盘时使用当前用户本地应用目录。
 2. 安装器会检查本机是否有匹配的解码库。没有时，会先征求许可，再从上游下载约 109 MiB 的压缩包并校验。离线安装可先把[指定版本](THIRD-PARTY.md)的 `libmpv-2.dll`、`ffmpeg.exe` 和 `ffprobe.exe` 放在 `Install.cmd` 旁。缺少后两个组件时，安装器还会询问是否下载约 114 MiB 的 FFmpeg 压缩包。
 3. 在资源管理器里右键本地 MP4、MKV 或 WMV，选择 **设置视频封面**。也可从开始菜单打开「视频封面」，拖入文件。部分 Windows 11 系统需要展开「显示更多选项」。
 4. 拖动下方时间轴，松手保留已显示的画面。第一次解码完成前快速点按会定位到所点位置。暂停后，普通 MP4、MKV 和 WMV 点击 **设为封面**，分片 MP4 和 TS 点击 **转为 MP4** 或 **另存 MP4**。若写入失败，窗口保留并提示原因。

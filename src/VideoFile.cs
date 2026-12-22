@@ -5,40 +5,83 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 namespace FrameCover;
 
+enum VideoFormat { Mp4, Mkv, Wmv, Ts }
+
 static class VideoFile
 {
-    public static bool IsWmv(string path) => Path.GetExtension(path).Equals(".wmv", StringComparison.OrdinalIgnoreCase);
-    public static bool IsTs(string path) => Path.GetExtension(path).Equals(".ts", StringComparison.OrdinalIgnoreCase);
-    public static bool IsMkv(string path) => Path.GetExtension(path).Equals(".mkv", StringComparison.OrdinalIgnoreCase);
-    public static bool Supported(string path) => IsTs(path) || IsWmv(path) || IsMkv(path) || Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
-    public static bool NeedsRemux(string path) => NeedsRemux(path, out _);
-    public static bool NeedsRemux(string path, out bool mdtaFallback)
+    // Extensions are only hints for folder navigation, messages and output names.
+    internal static bool MatchesName(string path, VideoFormat format) =>
+        Path.GetExtension(path).Equals("." + format, StringComparison.OrdinalIgnoreCase);
+    internal static bool IsFolderCandidate(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".mp4" or ".wmv" or ".ts" or ".mkv";
+
+    internal static VideoFormat Detect(string path)
+    {
+        using var file = File.OpenRead(path);
+        return Detect(file);
+    }
+    internal static VideoFormat Detect(FileStream file)
+    {
+        long position = file.Position;
+        try
+        {
+            var head = Get(file, 0, (int)Math.Min(4096, file.Length));
+            VideoFormat? found = null;
+            void Match(VideoFormat format)
+            {
+                if (found != null) throw new InvalidDataException("检测到多个封装格式，无法安全处理。");
+                found = format;
+            }
+            if (head.Length >= 16 && new Guid(head.AsSpan(0, 16)) == AsfHeader.Header) Match(VideoFormat.Wmv);
+            if (head is [0x1A, 0x45, 0xDF, 0xA3, ..]) Match(VideoFormat.Mkv);
+            if (Remux.PacketSize(head, file.Length) != 0) Match(VideoFormat.Ts);
+            if (Mp4.HasFileType(file)) Match(VideoFormat.Mp4);
+            return found ?? throw new InvalidDataException("无法识别视频封装。请选择完整的 MP4、MKV、WMV 或 MPEG-TS 视频。");
+        }
+        finally { file.Position = position; }
+    }
+    public static bool NeedsRemux(string path)
+    {
+        using var file = File.OpenRead(path);
+        return NeedsRemux(file, Detect(file), out _);
+    }
+    internal static bool NeedsRemux(FileStream file, VideoFormat format, out bool mdtaFallback)
     {
         mdtaFallback = false;
-        if (IsWmv(path) || IsMkv(path)) return false;
-        if (!IsTs(path))
+        if (format is VideoFormat.Wmv or VideoFormat.Mkv) return false;
+        if (format == VideoFormat.Mp4)
         {
-            using var f = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var info = Mp4.InspectRemux(f);
+            var info = Mp4.InspectRemux(file);
             if (!info.Required) return false;
             mdtaFallback = !info.Fragmented;
         }
-        Remux.CheckSource(path);
+        Remux.CheckTools();
         return true;
     }
-    public static bool HasCover(string path)
+    public static bool HasCover(string path) => HasCover(path, Detect(path));
+    internal static bool HasCover(string path, VideoFormat format) => format switch
     {
-        if (IsMkv(path)) return Mkv.HasCover(path);
-        if (!IsTs(path)) return IsWmv(path) ? Wmv.HasCover(path) : Mp4.HasCover(path);
-        Remux.CheckSource(path);
-        return false;
-    }
+        VideoFormat.Mkv => Mkv.HasCover(path),
+        VideoFormat.Wmv => Wmv.HasCover(path),
+        VideoFormat.Mp4 => Mp4.HasCover(path),
+        VideoFormat.Ts => false,
+        _ => throw new InvalidDataException()
+    };
+
     public static void Recover(string path)
     {
-        if (IsTs(path)) throw new IOException("TS 原文件不参与改写，请保留现有恢复记录。");
-        if (IsMkv(path)) Mkv.Recover(path);
-        else if (IsWmv(path)) Wmv.Recover(path);
-        else Mp4.Recover(path);
+        // A partial write may have damaged the header. Dispatch by journal,
+        // then let each reader verify the complete record and file identity.
+        int magic;
+        using (var reader = new BinaryReader(File.OpenRead(RecordPath(path))))
+            magic = reader.ReadInt32();
+        switch (magic)
+        {
+            case Mkv.Magic: Mkv.Recover(path); break;
+            case Wmv.Magic: Wmv.Recover(path); break;
+            case Mp4.SingleRange or Mp4.WithSuffix: Mp4.Recover(path); break;
+            default: throw new IOException("无法识别恢复记录，请保留视频和恢复记录。");
+        }
     }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern void SHChangeNotify(int eventId, int flags, string file, IntPtr unused);
     public static void Refresh(string path)
@@ -83,18 +126,30 @@ static class VideoFile
         if (!Get(f, pos, expected.Length).AsSpan().SequenceEqual(expected))
             throw new IOException("封面数据校验失败。");
     }
-    internal static FileStream Locked(string path, string extension, bool readOnly = false, bool shareReaders = false)
+    internal static FileStream Locked(string path, VideoFormat expected, bool readOnly = false, bool shareReaders = false)
+    {
+        var file = OpenGuarded(path, readOnly || expected == VideoFormat.Ts, shareReaders && expected == VideoFormat.Mp4);
+        try
+        {
+            if (Detect(file) != expected)
+                throw new InvalidDataException("视频封装已改变，请重新打开文件。");
+            return file;
+        }
+        catch { file.Dispose(); throw; }
+    }
+    internal static FileStream LockedForRecovery(string path) => OpenGuarded(path, false, false);
+    static FileStream OpenGuarded(string path, bool readOnly, bool shareReaders)
     {
         var flags = File.GetAttributes(path);
         if ((flags & (FileAttributes.ReadOnly | FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Encrypted)) != 0)
             throw new IOException("请选择可直接写入的本地视频文件。");
-        if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("视频格式不匹配。");
+        if (Path.GetFileName(path).Contains(':'))
+            throw new InvalidDataException("请选择普通的本地视频文件。");
         try
         {
-            if (readOnly && shareReaders && extension == ".mp4")
+            if (readOnly && shareReaders)
                 return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (IsTs(path) || readOnly)
+            if (readOnly)
                 return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None, 65536, FileOptions.SequentialScan);
             return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.RandomAccess);
         }

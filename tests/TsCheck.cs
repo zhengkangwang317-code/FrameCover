@@ -25,7 +25,7 @@ static partial class Check
         var original = File.ReadAllBytes(fixture);
         File.Copy(fixture, path, true);
         var stamp = Stamp.Read(path);
-        Assert(VideoFile.Supported(path) && !VideoFile.HasCover(path), "TS open");
+        Assert(VideoFile.IsFolderCandidate(path) && !VideoFile.HasCover(path), "TS open");
         byte[] jpeg;
         using (var player = new Decoder(path))
         {

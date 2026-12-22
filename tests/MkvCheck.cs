@@ -79,7 +79,7 @@ static partial class Check
             MakeMkv(path, extra);
             var before = Stamp.Read(path);
             byte[] original = File.ReadAllBytes(path);
-            Assert(VideoFile.Supported(path) && !VideoFile.HasCover(path) && !VideoFile.NeedsRemux(path), "MKV dispatch");
+            Assert(VideoFile.IsFolderCandidate(path) && !VideoFile.HasCover(path) && !VideoFile.NeedsRemux(path), "MKV dispatch");
             string metadata = extra ? MkvProbe(path, false) : "";
             int tracks = extra ? 3 : 1;
             var decoded = StreamHashes(path, tracks);
@@ -164,12 +164,15 @@ static partial class Check
         File.Delete(path);
         Console.WriteLine("MKV JPEG, PNG, removal, multi-audio, chapters, font, subtitle, locks, CRC and rollback passed.");
     }
-    static void InterruptMkv(string root, byte[] jpeg, byte[] other, bool stop, bool tail)
+    static void InterruptMkv(string root, byte[] jpeg, byte[] other, bool stop, bool tail, bool renamed)
     {
         string path = Path.Combine(root, tail ? "interrupt-tail.mkv" : "interrupt.mkv");
+        string fixture = path;
+        if (renamed) path = Path.Combine(root, "interrupt-mkv.wmv");
         if (stop)
         {
-            MakeMkv(path, !tail);
+            MakeMkv(fixture, !tail);
+            if (renamed) File.Move(fixture, path, true);
             if (!tail) Mkv.Save(path, Stamp.Read(path), other);
             File.WriteAllBytes(path + ".sha256", Hash(path));
             Mkv.Save(path, Stamp.Read(path), jpeg, p => { if (p >= (tail ? .4 : .78)) Environment.Exit(42); });

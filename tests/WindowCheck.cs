@@ -9,12 +9,12 @@ namespace FrameCover;
 internal static class WindowCheck
 {
     public static void Run(byte[] trailer, bool front = false, bool wmv = false, bool ts = false, bool fragment = false, bool mkv = false,
-        bool mdta = false, bool fallback = false)
+        bool mdta = false, bool fallback = false, bool disguised = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var root = Path.Combine(AppContext.BaseDirectory, "scratch");
         Directory.CreateDirectory(root);
-        var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + (ts ? ".TS" : mkv ? ".MKV" : wmv ? ".WMV" : ".mp4"));
+        var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + (ts && !disguised ? ".TS" : mkv ? ".MKV" : wmv ? ".WMV" : ".mp4"));
         var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", ts ? "dual.ts" : wmv ? "sample.wmv" : front ? "front.mp4" : "tail.mp4"));
         File.WriteAllBytes(file, front ? [.. movie, .. Check.Free, .. trailer] : [.. movie, .. trailer]);
         if (mdta)
@@ -66,6 +66,7 @@ internal static class WindowCheck
                 // Exercise the same loader as opening from Explorer.
                 await w.OpenForTest(file);
                 await Wait(() => w.SaveButton.IsEnabled);
+                if (disguised && !w.Status.Text.Contains("TS → MP4")) throw new Exception("Missing actual format");
                 if (mkv && (!w.Reset.IsEnabled || w.SaveLabel.Text != "设为封面")) throw new Exception("MKV actions");
                 if (w.Overwrite.IsVisible != (ts || fragment || fallback)) throw new Exception("Unexpected overwrite control");
                 if (ts || fragment || fallback)
@@ -100,7 +101,7 @@ internal static class WindowCheck
                 {
                     if (!File.ReadAllBytes(file).SequenceEqual(movie)) throw new Exception("Source modified");
                     File.Delete(file);
-                    file = ts ? Path.ChangeExtension(file, ".mp4") : Path.ChangeExtension(file, null) + " (封面).mp4";
+                    file = ts && !disguised ? Path.ChangeExtension(file, ".mp4") : Path.ChangeExtension(file, null) + " (封面).mp4";
                 }
                 if (!VideoFile.HasCover(file)) throw new Exception("Closed without embedded artwork");
                 if (!File.ReadAllBytes(file).AsSpan().EndsWith(trailer)) throw new Exception("Lost trailing padding");

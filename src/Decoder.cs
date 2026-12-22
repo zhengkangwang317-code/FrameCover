@@ -33,11 +33,18 @@ sealed unsafe class Decoder : IDisposable
     {
         get; private set;
     }
-    public Decoder(string path, bool tiny = false)
+    public Decoder(string path, bool tiny = false, VideoFormat? detected = null)
     {
         if (!File.Exists(Path.Combine(AppContext.BaseDirectory, lib)))
             throw new DllNotFoundException(lib);
-        string format = VideoFile.IsMkv(path) ? "matroska" : VideoFile.IsTs(path) ? "mpegts" : VideoFile.IsWmv(path) ? "asf" : "mov";
+        string format = (detected ?? VideoFile.Detect(path)) switch
+        {
+            VideoFormat.Mkv => "matroska",
+            VideoFormat.Ts => "mpegts",
+            VideoFormat.Wmv => "asf",
+            VideoFormat.Mp4 => "mov",
+            _ => throw new InvalidDataException()
+        };
         frameMap = new(() => format == "mov" ? Mp4.FrameMap(path) : null);
         ctx = mpv_create();
         if (ctx == 0)

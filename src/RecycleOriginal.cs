@@ -12,7 +12,7 @@ internal static class RecycleOriginal
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CreateHardLink(string link, string existing, IntPtr reserved);
 
-    internal static string? Finish(string path, string output, Stamp before, string sourceId,
+    internal static string? Finish(string path, string output, VideoFormat format, Stamp before, string sourceId,
         Stamp after, string outputId, Func<string, bool>? recycle = null)
     {
         string guard = Path.Combine(Path.GetDirectoryName(path)!, ".framecover-" + Guid.NewGuid().ToString("N") +
@@ -24,7 +24,7 @@ internal static class RecycleOriginal
             using (var result = File.OpenRead(output))
             {
                 if (Identity(result) != outputId || Stamp.Read(output) != after || Interrupted(output)) return kept;
-                using (var f = Locked(path, Path.GetExtension(path), readOnly: true))
+                using (var f = Locked(path, format, readOnly: true))
                     if (Identity(f) != sourceId || Stamp.Read(path) != before || Interrupted(path)) return kept;
                 // Local fixed volumes only. If this filesystem cannot create a
                 // safety link, leave both files in place without requesting deletion.
@@ -40,7 +40,7 @@ internal static class RecycleOriginal
                 }
                 if (!confirmed || File.Exists(path)) throw new IOException();
             }
-            if (!IsTs(path))
+            if (MatchesName(path, VideoFormat.Mp4))
             {
                 using var published = File.Open(output, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
                 if (Identity(published) != outputId || Stamp.Read(output) != after ||

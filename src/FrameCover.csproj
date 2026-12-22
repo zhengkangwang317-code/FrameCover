@@ -4,7 +4,7 @@
  <UseWPF>true</UseWPF><OutputType>WinExe</OutputType>
  <PlatformTarget>x64</PlatformTarget><AllowUnsafeBlocks>true</AllowUnsafeBlocks>
  <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
- <AssemblyName>FrameCover</AssemblyName><Version>1.8.0</Version><Product>视频封面</Product><Title>视频封面</Title>
+ <AssemblyName>FrameCover</AssemblyName><Version>1.9.0</Version><Product>视频封面</Product><Title>视频封面</Title>
  <ApplicationIcon>cover.ico</ApplicationIcon>
  <DebugType>embedded</DebugType>
  <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>

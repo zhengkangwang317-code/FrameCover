@@ -6,7 +6,7 @@ namespace FrameCover;
 
 internal static class Wmv
 {
-    const int Magic = 0x31564D57;
+    internal const int Magic = 0x31564D57;
     internal static bool HasCover(string path)
     {
         using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -48,7 +48,7 @@ internal static class Wmv
     internal static void Recover(string path)
     {
         var name = RecordPath(path);
-        using (var f = Locked(path, ".wmv"))
+        using (var f = LockedForRecovery(path))
         {
             var bad = new IOException("恢复记录与 WMV 文件不匹配，请保留原文件和记录。");
             if (new FileInfo(name).Length is < 100 or > AsfHeader.Limit + 1024) throw bad;
@@ -129,16 +129,17 @@ internal static class Wmv
         }
     }
     // Return false only when the user declines the full-file operation.
-    internal static bool Save(string path, Stamp before, byte[]? jpeg, Func<long, bool> confirmGrowth, Action<double>? progress = null)
+    internal static bool Save(string path, Stamp before, byte[]? jpeg, Func<long, bool> confirmGrowth, Action<double>? progress = null, string? expectedId = null)
     {
         string name = RecordPath(path);
         string? temp = null;
         try
         {
-            using (var f = Locked(path, ".wmv"))
+            using (var f = Locked(path, VideoFormat.Wmv))
             {
                 if (File.Exists(name)) throw new IOException("检测到中断的保存，请重新打开此文件。");
                 string id = Identity(f);
+                if (expectedId != null && id != expectedId) throw new IOException("文件已被替换，请重新打开。");
                 CheckStamp(f, before);
                 var old = AsfHeader.Read(f);
                 var edited = old.Edit(jpeg);

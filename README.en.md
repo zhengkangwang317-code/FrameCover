@@ -3,8 +3,8 @@
 <p align="center">Set MP4, MKV and WMV covers or remux fragmented MP4 and TS videos without re-encoding.</p>
 
 <p align="center">
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.8.0/FrameCover-1.8.0-win-x64.zip"><strong>Download for Windows x64 · v1.8.0</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.8.0">Release notes</a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.9.0/FrameCover-1.9.0-win-x64.zip"><strong>Download for Windows x64 · v1.9.0</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/zhengkangwang317-code/FrameCover/releases/tag/v1.9.0">Release notes</a> &nbsp;·&nbsp;
   <a href="README.md">简体中文</a>
 </p>
 
@@ -21,9 +21,11 @@ FrameCover is a Windows utility for embedding a video frame as MP4, MKV or WMV a
 
 ## Install
 
-Version 1.8.0 adds native MKV cover editing and preserves [keyed MP4 metadata](#before-editing).
+**FrameCover 1.9.0** detects MP4, MKV, WMV and MPEG-TS by content. Drag in files with missing or incorrect extensions, or select the last filter in the file picker. Explorer integration and folder navigation still use the four usual extensions.
 
-> **Back up important videos first.** FrameCover edits regular MP4, MKV and WMV files directly. [Remuxing](#remuxing) a fragmented MP4, TS or supported `mdta` file with the overwrite option enabled creates a new MP4 and **sends the original to the Recycle Bin after verification by default**. Clear **覆盖原文件** to keep both files. The installer scripts and app are unsigned. Check your download against the [SHA-256 checksums](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.8.0/SHA256SUMS.txt).
+For a TS file named `example.mp4`, the status reads **TS → MP4**. With overwrite enabled the verified MP4 takes the original name after successful recycling. Otherwise the new file is `example (封面).mp4`, with a number added if needed. Native cover edits preserve the filename.
+
+> **Back up important videos first.** FrameCover edits regular MP4, MKV and WMV files directly. [Remuxing](#remuxing) a fragmented MP4, TS or supported `mdta` file with the overwrite option enabled creates a new MP4 and **sends the original to the Recycle Bin after verification by default**. Clear **覆盖原文件** to keep both files. The installer scripts and app are unsigned. Check your download against the [SHA-256 checksums](https://github.com/zhengkangwang317-code/FrameCover/releases/download/v1.9.0/SHA256SUMS.txt).
 
 1. Use Windows x64 with the [.NET 10 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/10.0). Extract the entire Windows package and run `Install.cmd`. It prefers `D:\Programs\FrameCover` and otherwise uses the current user's local programs directory.
 2. Setup checks for a matching local libmpv. If absent, it asks before downloading the upstream archive (about 109 MiB) and checks both SHA-256 digests. If FFmpeg and FFprobe are missing, setup also asks to download their archive (about 114 MiB). For offline installation place the [pinned DLL and both executables](THIRD-PARTY.md) next to `Install.cmd`. You do not need to install a media player.

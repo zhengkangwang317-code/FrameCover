@@ -199,6 +199,16 @@ static partial class Check
         var jpg = Frame(tail, 6.2);
         var other = Frame(tail, 1.3);
         var wmv = Path.Combine(fixtures, "sample.wmv");
+        if (args.Length == 0 || args[0] is "large" or "formats")
+        {
+            CheckFormats(root, fixtures, jpg);
+            if (args.Contains("formats")) return;
+        }
+        if (args.Length == 1 && args[0] == "ui-disguised")
+        {
+            WindowCheck.Run([], ts: true, disguised: true);
+            return;
+        }
         if (args.Length == 1 && args[0] == "mdta-thumb")
         {
             MdtaThumbnail(root);
@@ -224,9 +234,9 @@ static partial class Check
             MakeThumbnailProbe(root);
             return;
         }
-        if (args.Length == 1 && args[0] is "stop-mkv" or "recover-mkv" or "stop-mkv-tail" or "recover-mkv-tail")
+        if (args.Length == 1 && args[0] is "stop-mkv" or "recover-mkv" or "stop-mkv-tail" or "recover-mkv-tail" or "stop-renamedmkv" or "recover-renamedmkv")
         {
-            InterruptMkv(root, jpg, other, args[0].StartsWith("stop"), args[0].EndsWith("tail"));
+            InterruptMkv(root, jpg, other, args[0].StartsWith("stop"), args[0].EndsWith("tail"), args[0].Contains("renamed"));
             return;
         }
         if (args.Length == 1 && args[0] == "ui-mkv")
@@ -254,9 +264,9 @@ static partial class Check
             CheckTs(root, Path.Combine(fixtures, "dual.ts"));
             if (args.Contains("ts")) return;
         }
-        if (args.Length == 1 && args[0] is "stop-wmv" or "recover-wmv")
+        if (args.Length == 1 && args[0] is "stop-wmv" or "recover-wmv" or "stop-renamedwmv" or "recover-renamedwmv")
         {
-            InterruptWmv(root, wmv, jpg, other, args[0] == "stop-wmv");
+            InterruptWmv(root, wmv, jpg, other, args[0].StartsWith("stop"), args[0].Contains("renamed"));
             return;
         }
         if (args.Length == 1 && args[0] == "ui-wmv")
@@ -271,6 +281,7 @@ static partial class Check
         }
         if (args.Length == 1 && args[0] != "large")
         {
+            if (args[0].EndsWith("-renamedmp4")) f = Path.ChangeExtension(f, ".ts");
             byte[] original = args[0].Split('-').Last() switch
             {
                 "trailer" => [.. File.ReadAllBytes(tail), .. Trailer],
@@ -288,7 +299,7 @@ static partial class Check
             else
             {
                 Assert(VideoFile.Interrupted(f), "interrupt record");
-                Mp4.Recover(f);
+                VideoFile.Recover(f);
                 Assert(Hash(f).SequenceEqual(SHA256.HashData(original)), "interrupted recovery");
                 Console.WriteLine("Interrupted write recovered, SHA-256 identical.");
             }

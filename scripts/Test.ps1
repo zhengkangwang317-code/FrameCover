@@ -1,4 +1,4 @@
-﻿param(
+param(
     [Parameter(Mandatory=$true)][string]$LibMpv,
     [string]$FFmpegDirectory,
     [switch]$Large
@@ -16,7 +16,7 @@ foreach ($tool in 'ffmpeg.exe','ffprobe.exe') {
 $exe = Join-Path $bin 'Checks.exe'
 if ($Large) { & $exe large } else { & $exe }
 if ($LASTEXITCODE) { throw 'Regression checks failed.' }
-foreach ($scenario in '', '-trailer', '-zeros', '-free', '-media', '-wmv', '-mkv', '-mkv-tail', '-mdta') {
+foreach ($scenario in '', '-trailer', '-zeros', '-free', '-media', '-wmv', '-mkv', '-mkv-tail', '-mdta', '-renamedmp4', '-renamedwmv', '-renamedmkv') {
     & $exe "stop$scenario"
     if ($LASTEXITCODE -ne 42) { throw 'The interruption was not reached.' }
     & $exe "recover$scenario"
@@ -34,6 +34,8 @@ if ($LASTEXITCODE) { throw 'UI WMV regression failed.' }
 if ($LASTEXITCODE) { throw 'UI MKV regression failed.' }
 & $exe ui-ts
 if ($LASTEXITCODE) { throw 'UI TS regression failed.' }
+& $exe ui-disguised
+if ($LASTEXITCODE) { throw 'UI mislabeled TS regression failed.' }
 & $exe ui-fragment
 if ($LASTEXITCODE) { throw 'UI fragmented MP4 regression failed.' }
 & $exe ui-mdta

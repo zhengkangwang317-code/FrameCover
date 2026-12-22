@@ -45,17 +45,32 @@ static partial class Mp4
                 return false;
         return true;
     }
-    static List<Box> Boxes(Stream input, long from, long to, bool topLevel = false)
+    static List<Box> Boxes(Stream input, long from, long to, bool topLevel = false) =>
+        Scan(input, from, to, topLevel).ToList();
+
+    // Only accept ftyp at a box boundary. The full parse is still mandatory
+    // before editing, even when the first box already identifies the format.
+    internal static bool HasFileType(FileStream file)
     {
-        List<Box> list = [];
+        try
+        {
+            foreach (var box in Scan(file, 0, file.Length, true))
+                if (box.Id == "ftyp") return box.Size >= box.Header + 8;
+        }
+        catch (InvalidDataException) { }
+        return false;
+    }
+    static IEnumerable<Box> Scan(Stream input, long from, long to, bool topLevel)
+    {
+        int count = 0;
         var head = new byte[16];
         while (from < to)
         {
-            if (list.Count > 100000)
+            if (count > 100000)
                 throw Bad();
-            if (topLevel && list.Count > 0 && to - from <= MaxTrailer
+            if (topLevel && count > 0 && to - from <= MaxTrailer
                 && IsPaddingTrailer(input, from, (int)(to - from)))
-                return list;
+                yield break;
             if (to - from < 8)
                 throw Bad();
             input.Position = from;
@@ -84,12 +99,12 @@ static partial class Mp4
             }
             if (size < h || size > to - from)
                 throw Bad();
-            list.Add(new(from, size, Encoding.ASCII.GetString(head, 4, 4), h));
+            yield return new(from, size, Encoding.ASCII.GetString(head, 4, 4), h);
+            count++;
             from += size;
         }
         if (from != to)
             throw Bad();
-        return list;
     }
     static List<Box> Children(byte[] b, Box parent) => Boxes(new MemoryStream(b, false), parent.Start + (parent.Id == "meta" ? 4 : 0), parent.End);
     static byte[] Join(params byte[][] blocks)
@@ -349,10 +364,9 @@ static partial class Mp4
     const int PadLimit = 4 * 1024 * 1024;
     // Moving an index over a trailer touches two disjoint ranges. Keep the
     // original record format unless the second range is needed.
+    internal const int SingleRange = 0x31434652, WithSuffix = 0x32434652;
     sealed record Undo(string Id, long Length, long Position, long PlannedLength, byte[] Original, byte[] Suffix)
     {
-        const int SingleRange = 0x31434652;
-        const int WithSuffix = 0x32434652;
         public void Persist(string name)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(name)!);
@@ -427,7 +441,7 @@ static partial class Mp4
     public static void Recover(string path)
     {
         string name = RecordPath(path);
-        using (var f = Locked(path, ".mp4"))
+        using (var f = LockedForRecovery(path))
         {
             var undo = Undo.Load(name, f);
             undo.Rollback(f);
@@ -460,7 +474,7 @@ static partial class Mp4
     {
         string name = RecordPath(path);
         bool moved;
-        using (var f = Locked(path, ".mp4"))
+        using (var f = Locked(path, VideoFormat.Mp4))
         {
             if (File.Exists(name))
                 throw new IOException("检测到上次中断的保存记录，请重新打开此文件。");

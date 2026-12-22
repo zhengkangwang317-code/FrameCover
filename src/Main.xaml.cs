@@ -17,11 +17,13 @@ public partial class Main : Window
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool SetDllDirectory(string dir);
     int frameStep = 10;
     bool remux, mdtaFallback;
+    VideoFormat format;
     string? sourceId;
     string Hint => remux
-        ? (VideoFile.IsTs(file) ? "TS → MP4" : mdtaFallback ? "mdta · 无损转封装" : "分片 MP4 → 普通 MP4") +
+        ? (format == VideoFormat.Ts ? "TS → MP4" : mdtaFallback ? "mdta · 无损转封装" : "分片 MP4 → 普通 MP4") +
           (Overwrite.IsChecked == true ? "  ·  校验后原文件移入回收站" : "  ·  保留原文件，另存 MP4")
-        : $"← →  移动 {frameStep} 帧     ·     Ctrl + ← →  微调 1 帧";
+        : (!VideoFile.MatchesName(file, format) ? $"识别为 {format.ToString().ToUpperInvariant()}  ·  " : "") +
+          $"← →  移动 {frameStep} 帧     ·     Ctrl + ← →  微调 1 帧";
     void ShowSaveMode()
     {
         Overwrite.Visibility = remux ? Visibility.Visible : Visibility.Collapsed;
@@ -206,7 +208,7 @@ public partial class Main : Window
         if (saving || loading)
             return;
         Pause();
-        var dlg = new OpenFileDialog { Filter = "支持的视频|*.mp4;*.mkv;*.wmv;*.ts|MP4 视频|*.mp4|Matroska 视频|*.mkv|WMV 视频|*.wmv|MPEG-TS 视频|*.ts", Title = "选择要设置封面的视频", CheckFileExists = true };
+        var dlg = new OpenFileDialog { Filter = "支持的视频|*.mp4;*.mkv;*.wmv;*.ts|MP4 视频|*.mp4|Matroska 视频|*.mkv|WMV 视频|*.wmv|MPEG-TS 视频|*.ts|所有文件（按内容识别）|*.*", Title = "选择要设置封面的视频", CheckFileExists = true };
         if (dlg.ShowDialog(this) == true)
             _ = LoadVideo(dlg.FileName);
     }
@@ -261,7 +263,7 @@ public partial class Main : Window
     {
         if (saving || loading || closed)
             return;
-        if (!File.Exists(path) || !VideoFile.Supported(path))
+        if (!File.Exists(path) || Path.GetFileName(path).Contains(':'))
         {
             Info("请选择本地 MP4、MKV、WMV 或 TS 视频。");
             return;
@@ -280,7 +282,7 @@ public partial class Main : Window
         }
         path = Path.GetFullPath(path);
         file = path;
-        bool ts = VideoFile.IsTs(path);
+        format = default;
         remux = false;
         mdtaFallback = false;
         sourceId = null;
@@ -311,7 +313,6 @@ public partial class Main : Window
         {
             if (VideoFile.Interrupted(path))
             {
-                if (ts) throw new IOException("检测到待处理的恢复记录，未对 TS 执行写入。");
                 if (MessageBox.Show(this, "上一次保存没有完成。是否用恢复记录还原保存前的封面和索引？", "恢复视频索引", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes) != MessageBoxResult.Yes)
                     throw new IOException("已保留恢复记录。请重新打开此文件以恢复。");
                 Info("正在恢复原索引…");
@@ -330,7 +331,8 @@ public partial class Main : Window
                 {
                     try
                     {
-                        return Directory.EnumerateFiles(Path.GetDirectoryName(path)!).Where(VideoFile.Supported).OrderBy(f => Path.GetFileName(f), Comparer<string>.Create(StrCmpLogicalW)).ToArray();
+                        return Directory.EnumerateFiles(Path.GetDirectoryName(path)!).Where(f =>
+                            VideoFile.IsFolderCandidate(f) || f.Equals(path, StringComparison.OrdinalIgnoreCase)).OrderBy(f => Path.GetFileName(f), Comparer<string>.Create(StrCmpLogicalW)).ToArray();
                     }
                     catch { return new[] { path }; }
                 });
@@ -339,19 +341,16 @@ public partial class Main : Window
                 return;
             var result = await Task.Run(() =>
             {
-                bool convert = VideoFile.NeedsRemux(path, out bool fallback);
-                bool has = !convert && VideoFile.HasCover(path);
-                string? id = null;
-                if (!VideoFile.IsWmv(path))
-                {
-                    using var input = File.OpenRead(path);
-                    id = VideoFile.Identity(input);
-                }
-                var player = new Decoder(path);
+                using var input = File.OpenRead(path);
+                var id = VideoFile.Identity(input);
+                var detected = VideoFile.Detect(input);
+                bool convert = VideoFile.NeedsRemux(input, detected, out bool fallback);
+                bool has = !convert && VideoFile.HasCover(path, detected);
+                var player = new Decoder(path, detected: detected);
                 try
                 {
                     var frame = at.HasValue ? player.At(at.Value) : player.Capture();
-                    return (player, frame, has, convert, id, fallback);
+                    return (player, frame, has, convert, id, fallback, detected);
                 }
                 catch { player.Dispose(); throw; }
             });
@@ -361,6 +360,7 @@ public partial class Main : Window
                 return;
             }
             decoder = result.player;
+            format = result.detected;
             remux = result.convert;
             mdtaFallback = result.fallback;
             sourceId = result.id;
@@ -395,6 +395,7 @@ public partial class Main : Window
         filmStop = new();
         var cancel = filmStop.Token;
         string path = file;
+        var detected = format;
         double seconds = duration;
         int count = Math.Clamp((int)(Track.ActualWidth / 95), 7, 16);
         var imgs = new Image[count];
@@ -409,7 +410,7 @@ public partial class Main : Window
             try
             {
                 await Task.Delay(110, cancel);
-                using var d = new Decoder(path, true);
+                using var d = new Decoder(path, true, detected);
                 for (int i = 0; i < count; i++)
                 {
                     if (cancel.IsCancellationRequested)
@@ -760,10 +761,10 @@ public partial class Main : Window
                         "扩展 WMV 文件头", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
                     return expanding;
                 }
-                void Export() => notice = Remux.Save(path, output, before, jpg!, ProgressChanged, export!.Token, overwrite, expectedId: sourceId);
+                void Export() => notice = Remux.Save(path, output, before, jpg!, ProgressChanged, export!.Token, overwrite, expectedId: sourceId, expectedFormat: format);
                 if (remux) Export();
-                else if (VideoFile.IsMkv(path)) Mkv.Save(path, before, jpg, ProgressChanged, sourceId);
-                else if (VideoFile.IsWmv(path)) saved = Wmv.Save(path, before, jpg, ConfirmGrowth, ProgressChanged);
+                else if (format == VideoFormat.Mkv) Mkv.Save(path, before, jpg, ProgressChanged, sourceId);
+                else if (format == VideoFormat.Wmv) saved = Wmv.Save(path, before, jpg, ConfirmGrowth, ProgressChanged, sourceId);
                 else
                 {
                     try { moved = Mp4.Save(path, before, jpg, ProgressChanged, sourceId); }

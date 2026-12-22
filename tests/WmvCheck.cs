@@ -117,9 +117,9 @@ static partial class Check
         }
         Console.WriteLine("WMV staged and in-place writes, metadata, packet hashes, locking and rollback passed.");
     }
-    static void InterruptWmv(string root, string fixture, byte[] jpg, byte[] other, bool stop)
+    static void InterruptWmv(string root, string fixture, byte[] jpg, byte[] other, bool stop, bool renamed)
     {
-        string file = Path.Combine(root, "interrupt.wmv");
+        string file = Path.Combine(root, renamed ? "interrupt-wmv.ts" : "interrupt.wmv");
         if (stop)
         {
             File.Copy(fixture, file, true);
@@ -130,6 +130,12 @@ static partial class Check
         else
         {
             Assert(VideoFile.Interrupted(file), "WMV journal");
+            if (renamed)
+            {
+                // A torn header cannot be used to select the recovery reader.
+                using var stream = File.OpenWrite(file);
+                stream.Write(new byte[16]);
+            }
             VideoFile.Recover(file);
             Assert(!VideoFile.Interrupted(file) && File.ReadAllBytes(file + ".sha256").SequenceEqual(Hash(file)), "WMV recovery");
             Console.WriteLine("WMV interrupted write recovered, SHA-256 identical.");

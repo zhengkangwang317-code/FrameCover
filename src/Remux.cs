@@ -17,27 +17,23 @@ internal static class Remux
         return path;
     }
 
-    static int PacketSize(FileStream file)
+    internal static int PacketSize(ReadOnlySpan<byte> data, long length)
     {
-        if (file.Length < 5 * 188) throw InvalidTs();
-        var data = Get(file, 0, (int)Math.Min(4096, file.Length));
+        int result = 0;
         foreach (int size in new[] { 188, 192, 204 })
         {
-            if (file.Length % size != 0 || file.Length < 5 * size) continue;
+            if (length % size != 0 || data.Length < 5 * size) continue;
             bool match = true;
             for (int p = size == 192 ? 4 : 0; p + 4 <= data.Length; p += size)
-                if (data[p] != 0x47) { match = false; break; }
-            if (match) return size;
+                if (data[p] != 0x47 || (data[p + 3] & 0x30) == 0) { match = false; break; }
+            if (!match) continue;
+            if (result != 0) throw InvalidTs();
+            result = size;
         }
-        throw InvalidTs();
+        return result;
     }
-    internal static void CheckSource(string path)
+    internal static void CheckTools()
     {
-        if (IsTs(path))
-        {
-            using var f = File.OpenRead(path);
-            PacketSize(f);
-        }
         Tool("ffmpeg");
         Tool("ffprobe");
     }
@@ -154,7 +150,7 @@ internal static class Remux
     }
     internal static string OutputName(string path)
     {
-        if (IsTs(path)) return Path.ChangeExtension(path, ".mp4");
+        if (!MatchesName(path, VideoFormat.Mp4)) return Path.ChangeExtension(path, ".mp4");
         string stem = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path));
         for (int n = 1; n < 10000; n++)
         {
@@ -164,13 +160,15 @@ internal static class Remux
         throw new IOException("无法生成不重复的导出文件名。");
     }
     internal static string? Save(string path, string output, Stamp before, byte[] jpeg, Action<double> progress,
-        CancellationToken token, bool overwrite = false, Func<string, bool>? recycle = null, string? expectedId = null)
+        CancellationToken token, bool overwrite = false, Func<string, bool>? recycle = null, string? expectedId = null, VideoFormat? expectedFormat = null)
     {
         path = Path.GetFullPath(path);
         output = Path.GetFullPath(output);
         CheckOutput(output);
-        bool ts = IsTs(path);
-        using var exclusive = Locked(path, ts ? ".ts" : ".mp4", readOnly: true);
+        var format = expectedFormat ?? Detect(path);
+        if (format is not (VideoFormat.Ts or VideoFormat.Mp4)) throw new InvalidDataException("不支持此封装的转换。");
+        bool ts = format == VideoFormat.Ts;
+        using var exclusive = Locked(path, format, readOnly: true);
         string id = Identity(exclusive);
         if (expectedId != null && expectedId != id) throw new IOException("文件已被替换，请重新打开。");
         var source = exclusive;
@@ -190,7 +188,7 @@ internal static class Remux
                 throw new IOException("请使用本地 MP4 视频。");
             exclusive.Dispose();
         }
-        using var shared = seekable ? Locked(path, ".mp4", readOnly: true, shareReaders: true) : null;
+        using var shared = seekable ? Locked(path, VideoFormat.Mp4, readOnly: true, shareReaders: true) : null;
         if (shared != null)
         {
             source = shared;
@@ -198,7 +196,8 @@ internal static class Remux
             var reopened = Mp4.InspectRemux(source, forSave: true);
             if (reopened.Fragmented || !info.Mdta.AsSpan().SequenceEqual(reopened.Mdta)) throw Mismatch();
         }
-        int size = ts ? PacketSize(source) : 0;
+        int size = ts ? PacketSize(Get(source, 0, (int)Math.Min(4096, source.Length)), source.Length) : 0;
+        if (ts && size == 0) throw InvalidTs();
         string[] input = ts ? ["-f", "mpegts"] : ["-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"];
         string[] read = ["-protocol_whitelist", seekable ? "file" : "pipe", .. input, "-i", seekable ? "file:" + path : "pipe:0"];
         var pipe = seekable ? null : source;
@@ -253,6 +252,6 @@ internal static class Remux
         Refresh(output);
         if (!overwrite) return null;
         source.Dispose();
-        return RecycleOriginal.Finish(path, output, before, id, after, outputId, recycle);
+        return RecycleOriginal.Finish(path, output, format, before, id, after, outputId, recycle);
     }
 }

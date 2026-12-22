@@ -7,7 +7,7 @@ namespace FrameCover;
 
 internal static class Mkv
 {
-    const int Magic = 0x31564B4D;
+    internal const int Magic = 0x31564B4D;
     const int MaxRecord = 2 * Matroska.AttachmentLimit + Matroska.ImageLimit + 2 * 1024 * 1024;
     static IOException InvalidRecord() => new("恢复记录与 MKV 文件不匹配。请保留视频和恢复记录。");
     internal static bool HasCover(string path)
@@ -109,7 +109,7 @@ internal static class Mkv
     internal static void Recover(string path)
     {
         string name = RecordPath(path);
-        using (var file = Locked(path, ".mkv"))
+        using (var file = LockedForRecovery(path))
         {
             Journal.Read(name, file).Restore(file);
             File.Delete(name);
@@ -120,7 +120,7 @@ internal static class Mkv
     internal static void Save(string path, Stamp before, byte[]? jpeg, Action<double>? progress = null, string? expectedId = null)
     {
         string name = RecordPath(path);
-        using (var file = Locked(path, ".mkv"))
+        using (var file = Locked(path, VideoFormat.Mkv))
         {
             if (File.Exists(name)) throw new IOException("检测到中断的保存，请重新打开此文件。");
             string id = Identity(file);

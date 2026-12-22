@@ -9,7 +9,7 @@ namespace FrameCover;
 internal sealed class AsfHeader
 {
     internal const int Limit = 32 * 1024 * 1024;
-    static readonly Guid Header = new("75B22630-668E-11CF-A6D9-00AA0062CE6C");
+    internal static readonly Guid Header = new("75B22630-668E-11CF-A6D9-00AA0062CE6C");
     static readonly Guid Data = new("75B22636-668E-11CF-A6D9-00AA0062CE6C");
     static readonly Guid Properties = new("8CABDCA1-A947-11CF-8EE4-00C00C205365");
     static readonly Guid Stream = new("B7DC0791-A9B7-11CF-8EE6-00C00C205365");
