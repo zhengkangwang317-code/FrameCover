@@ -66,6 +66,11 @@ static partial class Check
         foreach (string mode in new[] { "tail", "front", "hevc", "open", "outer", "fragment" })
         {
             MakeMdta(path, mode);
+            if (mode is "outer" or "fragment")
+            {
+                using var append = File.Open(path, FileMode.Append, FileAccess.Write);
+                append.Write(Digits);
+            }
             var original = File.ReadAllBytes(path);
             byte[] meta = KeyedBox(path);
             Assert(original.AsSpan().IndexOf(meta) >= 0, "original metadata");
@@ -81,6 +86,8 @@ static partial class Check
                 Assert(cts.IsCancellationRequested && !File.Exists(output), "cancel " + mode);
                 Remux.Save(path, output, Stamp.Read(path), jpeg, _ => { }, default);
                 Assert(File.ReadAllBytes(path).SequenceEqual(original), "fallback source untouched");
+                if (mode is "outer" or "fragment")
+                    Assert(File.ReadAllBytes(output).AsSpan().EndsWith(Digits), "remux preserves numeric trailer");
             }
             else
             {

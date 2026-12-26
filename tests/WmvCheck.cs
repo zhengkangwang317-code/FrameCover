@@ -117,12 +117,13 @@ static partial class Check
         }
         Console.WriteLine("WMV staged and in-place writes, metadata, packet hashes, locking and rollback passed.");
     }
-    static void InterruptWmv(string root, string fixture, byte[] jpg, byte[] other, bool stop, bool renamed)
+    static void InterruptWmv(string root, string fixture, byte[] jpg, byte[] other, bool stop, bool renamed, bool dual)
     {
-        string file = Path.Combine(root, renamed ? "interrupt-wmv.ts" : "interrupt.wmv");
+        string file = Path.Combine(root, dual ? "interrupt-dual.wmv" : renamed ? "interrupt-wmv.ts" : "interrupt.wmv");
         if (stop)
         {
-            File.Copy(fixture, file, true);
+            if (dual) File.WriteAllBytes(file, DualIndex(File.ReadAllBytes(fixture)));
+            else File.Copy(fixture, file, true);
             Wmv.Save(file, Stamp.Read(file), jpg, _ => true);
             File.WriteAllBytes(file + ".sha256", Hash(file));
             Wmv.Save(file, Stamp.Read(file), other, NoGrowth, p => { if (p == .78) Environment.Exit(42); });
@@ -130,6 +131,18 @@ static partial class Check
         else
         {
             Assert(VideoFile.Interrupted(file), "WMV journal");
+            if (dual)
+            {
+                // Damaged indexes must also block a journal restore before any write.
+                var original = File.ReadAllBytes(file);
+                var broken = original.ToArray();
+                broken[AsfAt(broken, SimpleGuid) + 24] = 1;
+                using (var output = File.OpenWrite(file)) output.Write(broken);
+                try { VideoFile.Recover(file); throw new Exception("restored through conflicting file ID"); }
+                catch (InvalidDataException) { }
+                Assert(VideoFile.Interrupted(file) && File.ReadAllBytes(file).SequenceEqual(broken), "keep pending recovery");
+                using (var output = File.OpenWrite(file)) output.Write(original);
+            }
             if (renamed)
             {
                 // A torn header cannot be used to select the recovery reader.

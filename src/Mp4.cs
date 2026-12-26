@@ -28,15 +28,25 @@ static partial class Mp4
     // Only inspect bytes remaining at a parsed top-level boundary. A box with
     // size zero consumes the rest of the file, including any apparent padding.
     const int MaxTrailer = 4096;
-    static bool IsPaddingTrailer(Stream input, long position, int count)
+    static bool IsSupportedTrailer(Stream input, long position, int count)
     {
         input.Position = position;
         Span<byte> bytes = stackalloc byte[count];
         input.ReadExactly(bytes);
-        return IsPadding(bytes);
+        return IsSupportedTrailer(bytes);
     }
-    static bool IsPadding(ReadOnlySpan<byte> bytes)
+    static bool IsSupportedTrailer(ReadOnlySpan<byte> bytes)
     {
+        if (bytes.Length is 0 or > MaxTrailer) return false;
+        // Four fixed-width ASCII rows. Never decode, trim or normalize the bytes.
+        if (bytes.Length == 24 && bytes[0] is >= (byte)'0' and <= (byte)'9')
+        {
+            for (int row = 0; row < bytes.Length; row += 6)
+                if (bytes[row + 5] != (byte)'\n' ||
+                    bytes.Slice(row, 5).ContainsAnyExceptInRange((byte)'0', (byte)'9'))
+                    return false;
+            return true;
+        }
         // Accept each form independently. Mixing NUL and whitespace is ambiguous.
         if (bytes[0] == 0)
             return !bytes.ContainsAnyExcept((byte)0);
@@ -69,7 +79,7 @@ static partial class Mp4
             if (count > 100000)
                 throw Bad();
             if (topLevel && count > 0 && to - from <= MaxTrailer
-                && IsPaddingTrailer(input, from, (int)(to - from)))
+                && IsSupportedTrailer(input, from, (int)(to - from)))
                 yield break;
             if (to - from < 8)
                 throw Bad();
@@ -153,9 +163,17 @@ static partial class Mp4
             }
             if (level == 2)
             {
-                var handler = items.FirstOrDefault(c => c.Id == "hdlr");
+                var handler = Unique(items, "hdlr");
                 if (handler.Size > 0 && (handler.Count < handler.Header + 12 || Encoding.ASCII.GetString(b, handler.Start + 8, 4) != "mdir"))
                     throw Bad();
+                // FFmpeg and Icaros skip ilst if they encounter it before hdlr.
+                // Move the original mdir box intact, only when writing artwork.
+                if (jpeg != null && match >= 0 && handler.Size > 0 && handler.Pos > items[match].Pos)
+                {
+                    items.Remove(handler);
+                    items.Insert(match, handler);
+                    match++; // ilst moved one slot to the right
+                }
             }
             byte[]? child;
             if (level == 3)
@@ -239,9 +257,16 @@ static partial class Mp4
         var m = boxes.Single(c => c.Id == "moov");
         if (m.Size > Limit)
             throw Bad();
+        return (boxes, m, Get(f, m.Pos, m.Count), ReadTrailer(f, boxes));
+    }
+    static byte[] ReadTrailer(FileStream f, List<Box> boxes)
+    {
         long end = boxes[^1].End;
-        byte[] trailer = end == length ? [] : Get(f, end, checked((int)(length - end)));
-        return (boxes, m, Get(f, m.Pos, m.Count), trailer);
+        if (end == f.Length) return [];
+        if (end > f.Length || f.Length - end > MaxTrailer) throw Bad();
+        var bytes = Get(f, end, (int)(f.Length - end));
+        if (!IsSupportedTrailer(bytes)) throw Bad();
+        return bytes;
     }
     // Build a time map from MP4 sample timestamps. Use presentation order for B-frames.
     // Unusual edit lists and multiple video streams use the decoder's own step fallback.
@@ -418,7 +443,7 @@ static partial class Mp4
                 throw failure;
             var original = input.ReadBytes(n);
             var suffix = input.ReadBytes((int)extra);
-            if (!original.AsSpan(4, 4).SequenceEqual("moov"u8) || (suffix.Length > 0 && !IsPadding(suffix)))
+            if (!original.AsSpan(4, 4).SequenceEqual("moov"u8) || (suffix.Length > 0 && !IsSupportedTrailer(suffix)))
                 throw failure;
             return new(id, len, pos, end, original, suffix);
         }
@@ -467,10 +492,10 @@ static partial class Mp4
     public static bool Save(string path, Stamp before, byte[]? jpeg, Action<double>? progress = null, string? expectedId = null)
         => SaveCore(path, before, jpeg, progress, expectedId, null);
 
-    internal static void SaveRemuxed(string path, byte[] jpeg, byte[]? mdta)
-        => SaveCore(path, Stamp.Read(path), jpeg, null, null, mdta);
+    internal static void SaveRemuxed(string path, byte[] jpeg, RemuxInput source)
+        => SaveCore(path, Stamp.Read(path), jpeg, null, null, source.Mdta, source.Trailer);
 
-    static bool SaveCore(string path, Stamp before, byte[]? jpeg, Action<double>? progress, string? expectedId, byte[]? importMdta)
+    static bool SaveCore(string path, Stamp before, byte[]? jpeg, Action<double>? progress, string? expectedId, byte[]? importMdta, byte[]? importTrailer = null)
     {
         string name = RecordPath(path);
         bool moved;
@@ -494,6 +519,11 @@ static partial class Mp4
             progress?.Invoke(.15);
             long contentEnd = f.Length - trailer.Length;
             bool tail = m.End == contentEnd;
+            // FFmpeg creates a new temporary MP4 with an index at EOF. Import
+            // the source suffix only there, never as space in the original file.
+            if (importTrailer is { Length: > 0 } &&
+                (!tail || trailer.Length != 0 || !IsSupportedTrailer(importTrailer))) throw Bad();
+            var outputTrailer = importTrailer is { Length: > 0 } ? importTrailer : trailer;
             // A distant trailer is never free space next to the index.
             long room = m.Size + (tail ? trailer.Length : 0);
             bool Fits() => room == edited.Length || room >= edited.Length + 8L;
@@ -519,13 +549,13 @@ static partial class Mp4
                     throw new IOException("末尾的数据块没有明确长度，无法快速保存。原文件未改动。");
                 }
             }
-            long end = tail ? checked(m.Pos + edited.Length + trailer.Length) : moved ? checked(f.Length + edited.Length) : f.Length;
+            long end = tail ? checked(m.Pos + edited.Length + outputTrailer.Length) : moved ? checked(f.Length + edited.Length) : f.Length;
             var original = room == old.Length ? old : Get(f, m.Pos, (int)room);
             var undo = new Undo(id, f.Length, m.Pos, end, original, moved ? trailer : []);
             // Refuse a layout that might touch any media data.
             if (top.Any(b => b.Id == "mdat" && b.Pos < m.Pos + room && b.End > m.Pos))
                 throw Bad();
-            byte[] output = (tail || moved) && trailer.Length > 0 ? Join(edited, trailer) : edited;
+            byte[] output = (tail || moved) && outputTrailer.Length > 0 ? Join(edited, outputTrailer) : edited;
             if (!tail && !moved && room > edited.Length)
                 output = Join(edited, Pack("free", new byte[checked((int)(room - edited.Length - 8))]));
             undo.Persist(name);
@@ -557,7 +587,7 @@ static partial class Mp4
                 progress?.Invoke(.78);
                 var check = Read(f);
                 if (f.Length != end || check.movie.Pos != (moved ? contentEnd : m.Pos) || !check.meta.AsSpan().SequenceEqual(edited)
-                  || !check.trailer.AsSpan().SequenceEqual(trailer)
+                  || !check.trailer.AsSpan().SequenceEqual(outputTrailer)
                   || !check.all.Where(x => x.Id == "mdat").SequenceEqual(top.Where(x => x.Id == "mdat")))
                     throw new IOException("文件索引校验失败。");
                 if (originalMdta != null && (!originalMdta.AsSpan().SequenceEqual(Metadata(check.meta).Raw) ||

@@ -37,7 +37,7 @@ internal static class Remux
         Tool("ffmpeg");
         Tool("ffprobe");
     }
-    static void Feed(FileStream file, Stream pipe, int size, bool validate, Action<double> progress, CancellationToken token)
+    static void Feed(FileStream file, Stream pipe, int size, bool validate, Action<double> progress, CancellationToken token, TsAvcPrefix? prefix)
     {
         file.Position = 0;
         byte[] block = new byte[size == 0 ? 393216 : size * 2048];
@@ -56,6 +56,7 @@ internal static class Remux
                         throw InvalidTs();
                 }
             }
+            if (prefix != null && file.Position == n) prefix.Apply(block.AsSpan(0, n));
             pipe.Write(block, 0, n);
             progress((double)file.Position / file.Length);
         }
@@ -63,7 +64,7 @@ internal static class Remux
 
     // TS and fragments use one exclusively locked pipe. A non-fragmented
     // file may need backward seeks. The source remains locked against writes.
-    static string Run(string name, string[] args, FileStream? source, int size, Action<double> progress, CancellationToken token)
+    static string Run(string name, string[] args, FileStream? source, int size, Action<double> progress, CancellationToken token, TsAvcPrefix? prefix = null)
     {
         token.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(Tool(name))
@@ -86,7 +87,7 @@ internal static class Remux
         var errors = child.StandardError.ReadToEndAsync();
         try
         {
-            if (source != null) Feed(source, child.StandardInput.BaseStream, size, name == "ffprobe", progress, token);
+            if (source != null) Feed(source, child.StandardInput.BaseStream, size, name == "ffprobe", progress, token, prefix);
             child.StandardInput.Close();
             child.WaitForExit();
             token.ThrowIfCancellationRequested();
@@ -104,7 +105,7 @@ internal static class Remux
     }
 
     sealed record Track(string Type, string Codec, string Width, string Height, string Rate, string Channels, long Packets);
-    static Track[] Tracks(string json, bool mp4)
+    static Track[] Tracks(string json, bool mp4, TsAvcPrefix? prefix = null)
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
@@ -126,8 +127,10 @@ internal static class Remux
             }
             if (type is not ("audio" or "video"))
                 throw new InvalidDataException("检测到字幕、附件或数据轨。为避免丢失内容，已停止导出。");
+            if (type == "video" && prefix != null && (codec != "h264" ||
+                !Value("id").Equals($"0x{prefix.Pid:x}", StringComparison.OrdinalIgnoreCase))) throw Mismatch();
             if (type == "video" ? codec is not ("h264" or "hevc" or "mpeg2video" or "mpeg4" or "av1")
-                : codec is not ("aac" or "mp3" or "ac3" or "eac3" or "opus"))
+                : codec is not ("aac" or "mp2" or "mp3" or "ac3" or "eac3" or "opus"))
                 throw new InvalidDataException($"暂不支持将 {codec} 轨道无损封装为 MP4。不会丢弃轨道或重新编码。");
             if (!long.TryParse(Value("nb_read_packets"), out long packets) || packets < 1) throw Mismatch();
             result.Add(new(type, codec, Value("width"), Value("height"), Value("sample_rate"), Value("channels"), packets));
@@ -139,9 +142,41 @@ internal static class Remux
     }
     static readonly string[] Probe = [
         "-v", "error", "-count_packets", "-show_entries",
-        "program=program_id:stream=codec_type,codec_name,width,height,sample_rate,channels,nb_read_packets:stream_disposition=attached_pic",
+        "program=program_id:stream=id,codec_type,codec_name,width,height,sample_rate,channels,nb_read_packets:stream_disposition=attached_pic",
         "-of", "json", "-err_detect", "explode"
     ];
+    // Pin the compressed payload of each MP2 track, independent of the MPEG
+    // audio label chosen by the MP4 demuxer. Mixed AAC/MP2 keeps stream order.
+    static string[] Mp2Maps(Track[] tracks)
+    {
+        List<string> maps = [];
+        int audio = 0;
+        foreach (var t in tracks.Where(t => t.Type == "audio"))
+        {
+            if (t.Codec == "mp2") maps.AddRange(["-map", $"0:a:{audio}"]);
+            audio++;
+        }
+        return maps.ToArray();
+    }
+    internal static void VerifyAudio(string source, string output, int count)
+    {
+        static IEnumerable<(long, string)> Rows(string text, int count)
+        {
+            int index = 0;
+            foreach (string line in text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (line.StartsWith('#')) continue;
+                var fields = line.Split(',', StringSplitOptions.TrimEntries);
+                if (fields.Length != 3 || !int.TryParse(fields[0], out int id) || id != index++ ||
+                    !long.TryParse(fields[1], out long size) || size <= 0 ||
+                    fields[2].Length != 64 || !fields[2].All(Uri.IsHexDigit)) throw Mismatch();
+                yield return (size, fields[2]);
+            }
+            if (index != count) throw Mismatch();
+        }
+        if (count <= 0 || !Rows(source, count).SequenceEqual(Rows(output, count)))
+            throw new IOException("MP2 音轨数据校验失败，已停止导出。");
+    }
     static void CheckOutput(string path)
     {
         if (!Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase) || Path.GetFileName(path).Contains(':')
@@ -194,7 +229,8 @@ internal static class Remux
             source = shared;
             CheckSourceStamp();
             var reopened = Mp4.InspectRemux(source, forSave: true);
-            if (reopened.Fragmented || !info.Mdta.AsSpan().SequenceEqual(reopened.Mdta)) throw Mismatch();
+            if (reopened.Fragmented || !info.Mdta.AsSpan().SequenceEqual(reopened.Mdta) ||
+                !info.Trailer.AsSpan().SequenceEqual(reopened.Trailer)) throw Mismatch();
         }
         int size = ts ? PacketSize(Get(source, 0, (int)Math.Min(4096, source.Length)), source.Length) : 0;
         if (ts && size == 0) throw InvalidTs();
@@ -204,9 +240,12 @@ internal static class Remux
         // Preserve the original binary mdta box separately, without duplicating
         // its text fields as generated iTunes tags.
         string[] tags = info.Mdta == null ? [] : ["-map_metadata:g", "-1", "-fflags", "+bitexact"];
-        string[] hashes = ts ? [] : ["-map", "0", "-c", "copy", "-f", "streamhash", "-hash", "sha256", "pipe:1"];
+        var prefix = ts ? TsAvcPrefix.Inspect(source, size) : null;
         var original = Tracks(Run("ffprobe", [.. Probe, .. read],
-            pipe, size, p => progress(p * .30), token), false);
+            pipe, size, p => progress(p * .30), token, prefix), false, prefix);
+        string[] mp2 = ts ? Mp2Maps(original) : [];
+        string[] hashOptions = ["-c", "copy", "-f", "streamhash", "-hash", "sha256", "pipe:1"];
+        string[] hashes = !ts ? ["-map", "0", .. hashOptions] : mp2.Length != 0 ? [.. mp2, .. hashOptions] : [];
         if (seekable) progress(.30);
         string temp = Path.Combine(Path.GetDirectoryName(output)!, ".framecover-" + Guid.NewGuid().ToString("N") + ".part.mp4");
         string outputId;
@@ -215,17 +254,30 @@ internal static class Remux
         {
             string payload = Run("ffmpeg", ["-nostdin", "-n", "-v", "error", "-xerror", "-abort_on", "empty_output+empty_output_stream",
                 "-err_detect", "explode", .. read,
-                "-map", "0", "-c", "copy", .. tags, "-f", "mp4", temp, .. hashes], pipe, size, p => progress(.30 + .58 * p), token);
+                "-map", "0", "-c", "copy", .. tags, "-f", "mp4", temp, .. hashes], pipe, size, p => progress(.30 + .58 * p), token, prefix);
             token.ThrowIfCancellationRequested();
             progress(.90);
             token.ThrowIfCancellationRequested();
-            Mp4.SaveRemuxed(temp, jpeg, info.Mdta);
+            Mp4.SaveRemuxed(temp, jpeg, info);
             using var verified = File.Open(temp, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             Identity(verified);
             after = Stamp.Read(temp);
             if (!Mp4.HasExactCover(temp, jpeg)) throw Mismatch();
             var check = Tracks(Run("ffprobe", [.. Probe, "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0",
                 "-ignore_editlist", "1", "-i", temp], null, 0, progress, token), true);
+            if (mp2.Length != 0)
+            {
+                progress(.95);
+                var writtenAudio = Run("ffmpeg", ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file",
+                    "-f", "mov", "-enable_drefs", "0", "-ignore_editlist", "1", "-i", temp, .. mp2, .. hashOptions],
+                    null, 0, progress, token);
+                VerifyAudio(payload, writtenAudio, mp2.Length / 2);
+                // Permit only the observed MP2 -> MP3 reporting difference,
+                // and only after byte count and SHA-256 match for every MP2.
+                for (int i = 0; i < Math.Min(original.Length, check.Length); i++)
+                    if (original[i].Codec == "mp2" && check[i].Codec == "mp3")
+                        check[i] = check[i] with { Codec = "mp2" };
+            }
             if (!original.SequenceEqual(check)) throw Mismatch();
             if (!ts)
             {

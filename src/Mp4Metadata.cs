@@ -91,7 +91,7 @@ static partial class Mp4
         return new(fromUser ?? Keyed(movie, direct), fromUser != null, direct.Size != 0);
     }
 
-    internal readonly record struct RemuxInput(bool Fragmented, bool Required, byte[]? Mdta);
+    internal readonly record struct RemuxInput(bool Fragmented, bool Required, byte[]? Mdta, byte[]? Trailer);
     internal static RemuxInput InspectRemux(FileStream f, bool forSave = false)
     {
         var top = Boxes(f, 0, f.Length, topLevel: true);
@@ -123,6 +123,6 @@ static partial class Mp4
         // reserve is tried against the actual JPEG by the normal save plan.
         long spare = top.SkipWhile(b => b.Pos <= index.Pos).TakeWhile(b => b.Id == "free").Sum(b => b.Size);
         bool noRoom = openEnd && raw != null && !covered && spare < 24;
-        return new(fragmented, fragmented || outer.Size != 0 || noRoom, raw);
+        return new(fragmented, fragmented || outer.Size != 0 || noRoom, raw, ReadTrailer(f, top));
     }
 }

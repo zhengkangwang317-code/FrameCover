@@ -6,7 +6,7 @@ namespace FrameCover;
 
 // ASF stores WM/Picture records in the header. Only rebuild the descriptor
 // lists we edit. The Data Object and all packet indexes stay byte-identical.
-internal sealed class AsfHeader
+internal sealed partial class AsfHeader
 {
     internal const int Limit = 32 * 1024 * 1024;
     internal static readonly Guid Header = new("75B22630-668E-11CF-A6D9-00AA0062CE6C");
@@ -67,20 +67,7 @@ internal sealed class AsfHeader
         int min = Int(props, 92), max = Int(props, 96);
         Require(min > 0 && max >= min && packets <= (dataSize - 50) / min
             && packets >= (dataSize - 51) / max + 1);
-        // Only support packet-relative simple indexes. Unknown top-level
-        // objects could contain absolute offsets invalidated by header growth.
-        long pos = bytes.Length + dataSize;
-        int indexes = 0;
-        while (pos < fileSize)
-        {
-            Require(++indexes <= 128 && fileSize - pos >= 56);
-            var index = Get(f, pos, 56);
-            long size = Long(index, 16);
-            Require(Id(index) == SimpleIndex && size >= 56 && size <= fileSize - pos
-                && size == 56L + 6L * Int(index, 52)
-                && index.AsSpan(24, 16).SequenceEqual(props.AsSpan(24, 16)));
-            pos += size;
-        }
+        ValidateIndexes(f, bytes.Length + dataSize, Id(props.AsSpan(24)), packets, min, max);
     }
     void ParseObjects(ReadOnlySpan<byte> rest, bool nested)
     {

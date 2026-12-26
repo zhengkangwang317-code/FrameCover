@@ -9,13 +9,15 @@ namespace FrameCover;
 internal static class WindowCheck
 {
     public static void Run(byte[] trailer, bool front = false, bool wmv = false, bool ts = false, bool fragment = false, bool mkv = false,
-        bool mdta = false, bool fallback = false, bool disguised = false)
+        bool mdta = false, bool fallback = false, bool disguised = false, bool dual = false, bool lateAvc = false)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var root = Path.Combine(AppContext.BaseDirectory, "scratch");
         Directory.CreateDirectory(root);
         var file = Path.Combine(root, "界面测试 " + Guid.NewGuid().ToString("N") + (ts && !disguised ? ".TS" : mkv ? ".MKV" : wmv ? ".WMV" : ".mp4"));
         var movie = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", ts ? "dual.ts" : wmv ? "sample.wmv" : front ? "front.mp4" : "tail.mp4"));
+        if (lateAvc) movie = Check.MakeLateAvc(file);
+        if (dual) movie = Check.DualIndex(movie);
         File.WriteAllBytes(file, front ? [.. movie, .. Check.Free, .. trailer] : [.. movie, .. trailer]);
         if (mdta)
         {

@@ -30,6 +30,7 @@ static partial class Check
     static int Find(byte[] b, string s) => b.AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(s)) - 4;
     internal static readonly byte[] Trailer = System.Text.Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(" \r\n", 7)));
     internal static readonly byte[] Free = [0, 0, 0, 72, .. "free"u8, .. new byte[64]];
+    static readonly byte[] Digits = "01234\n98765\n00000\n54321\n"u8.ToArray();
     internal static readonly byte[] ShortTrailer = " \r\n \r\n \r\n"u8.ToArray();
 
     static void CheckRelocation(string path, byte[] front, byte[] jpg, byte[] other)
@@ -42,7 +43,7 @@ static partial class Check
         foreach (byte[] last in new byte[][] {
             [], Free, extended, [0, 0, 0, 8, .. "skip"u8], [0, 0, 0, 12, .. "mdat"u8, 1, 2, 3, 4],
             [0, 0, 0, 24, .. "uuid"u8, .. new byte[16]] })
-        foreach (byte[] suffix in new byte[][] { ShortTrailer, [0], new byte[4096], Enumerable.Repeat((byte)32, 4096).ToArray() })
+        foreach (byte[] suffix in new byte[][] { ShortTrailer, Digits, [0], new byte[4096], Enumerable.Repeat((byte)32, 4096).ToArray() })
         {
             byte[] content = [.. front, .. last];
             byte[] original = [.. content, .. suffix];
@@ -78,6 +79,46 @@ static partial class Check
         Console.WriteLine("Relocation, two-range rollback and trailer preservation passed.");
     }
 
+    static void CheckCoverOrder(string root, string tail, byte[] jpeg, byte[] other)
+    {
+        string file = Path.Combine(root, "order-" + Guid.NewGuid().ToString("N") + ".mp4");
+        bool Visible() => MkvTool("ffprobe", "-v", "error", "-show_entries",
+            "stream_disposition=attached_pic", "-of", "compact", file).Contains("attached_pic=1");
+        try
+        {
+            foreach (bool existing in new[] { false, true })
+            {
+                File.Copy(tail, file, true);
+                if (existing) Mp4.Save(file, Stamp.Read(file), jpeg);
+                byte[] normal = File.ReadAllBytes(file);
+                int meta = Find(normal, "meta"), handler = meta + 12;
+                int list = handler + SizeAt(normal, handler);
+                int end = list + SizeAt(normal, list);
+                Assert(normal.AsSpan(handler + 4, 4).SequenceEqual("hdlr"u8) &&
+                    normal.AsSpan(list + 4, 4).SequenceEqual("ilst"u8) &&
+                    end == meta + SizeAt(normal, meta), "fixture has adjacent handler and list");
+                byte[] reversed = [.. normal[..handler], .. normal[list..end], .. normal[handler..list], .. normal[end..]];
+                File.WriteAllBytes(file, reversed);
+                Assert(Mp4.HasCover(file) == existing, "read existing late-handler layout");
+                try
+                {
+                    Mp4.Save(file, Stamp.Read(file), jpeg, p => { if (p == .78) throw new IOException(); });
+                    throw new Exception("expected simulated failure");
+                }
+                catch (IOException) { }
+                Assert(File.ReadAllBytes(file).SequenceEqual(reversed) && !VideoFile.Interrupted(file), "late-handler rollback");
+                Mp4.Save(file, Stamp.Read(file), jpeg);
+                if (existing) Assert(File.ReadAllBytes(file).SequenceEqual(normal), "only metadata order corrected");
+                Assert(Mp4.HasExactCover(file, jpeg) && Visible(), "added cover visible to FFprobe");
+                Mp4.Save(file, Stamp.Read(file), other);
+                Assert(Mp4.HasExactCover(file, other) && Visible(), "replacement cover visible to FFprobe");
+                Mp4.Save(file, Stamp.Read(file), null);
+                Assert(!Visible() && File.ReadAllBytes(file).SequenceEqual(File.ReadAllBytes(tail)), "remove without losing metadata");
+            }
+            Console.WriteLine("Late MP4 handler: new and existing artwork, FFprobe, rollback and exact restoration passed.");
+        }
+        finally { File.Delete(file); }
+    }
     static void CheckTrailers(string root, string tail, string front, byte[] jpg, byte[] other)
     {
         var path = Path.Combine(root, "trailer.mp4");
@@ -85,7 +126,7 @@ static partial class Check
         int index = Find(clean, "moov");
         Assert(index + BinaryPrimitives.ReadInt32BigEndian(clean.AsSpan(index)) == clean.Length, "tail fixture");
         foreach (byte[] suffix in new byte[][] {
-            Trailer, [0x20], "\t\r\n "u8.ToArray(), Enumerable.Repeat((byte)32, 4096).ToArray(),
+            Trailer, Digits, [0x20], "\t\r\n "u8.ToArray(), Enumerable.Repeat((byte)32, 4096).ToArray(),
             [0], new byte[7], new byte[8], new byte[21], new byte[4096] })
         {
             File.WriteAllBytes(path, [.. clean, .. suffix]);
@@ -124,6 +165,17 @@ static partial class Check
             catch (InvalidDataException) { }
             Assert(File.ReadAllBytes(path).SequenceEqual(invalid) && !VideoFile.Interrupted(path), label);
         }
+        Reject([.. clean, .. Digits[..^1]], "missing final line feed");
+        Reject([.. clean, .. Digits, 0], "mixed numeric and zero trailer");
+        Reject([.. clean, .. Digits, 0x20], "extra space after digits");
+        Reject([.. clean, .. Digits, .. Digits], "extra numeric rows");
+        Reject([.. clean, .. Digits[..12], .. "1234\n123456\n"u8], "wrong row widths");
+        Reject([.. clean, .. Digits[..18], .. "1234X\n"u8], "letter in numeric trailer");
+        Reject([.. clean, .. Digits[..18], .. "12345\r"u8], "wrong line terminator");
+        Reject([.. clean, .. Digits, .. Free], "numeric text between boxes");
+        byte[] nestedDigits = [.. clean, .. Digits];
+        PutSize(nestedDigits, index, nestedDigits.Length - index);
+        Reject(nestedDigits, "numeric text inside moov");
         Reject([.. clean, .. Trailer, 0], "NUL after whitespace");
         Reject([.. clean, 0, 0x20], "short mixed padding");
         Reject([.. clean, .. new byte[4], .. "    "u8], "blank box type");
@@ -163,7 +215,7 @@ static partial class Check
         try { Mp4.Save(path, Stamp.Read(path), jpg); throw new Exception("Cannot append after open-ended mdat"); }
         catch (IOException) { }
         Assert(Hash(path).SequenceEqual(untouched), "open-ended mdat preserved");
-        Console.WriteLine("Whitespace and zeros: round trips, rollback, 4 KiB limit and unsafe layouts passed.");
+        Console.WriteLine("Whitespace, zeros and numeric trailers: round trips, rollback, 4 KiB limit and unsafe layouts passed.");
     }
     static void Large(string source, string target)
     {
@@ -184,6 +236,11 @@ static partial class Check
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "ui-digits")
+        {
+            WindowCheck.Run(Digits);
+            return;
+        }
         if (args.Length == 1 && args[0] is "ui" or "ui-zero" or "ui-front")
         {
             if (args[0] == "ui-front") WindowCheck.Run(ShortTrailer, true);
@@ -199,6 +256,16 @@ static partial class Check
         var jpg = Frame(tail, 6.2);
         var other = Frame(tail, 1.3);
         var wmv = Path.Combine(fixtures, "sample.wmv");
+        if (args.Length == 1 && args[0] == "trailers")
+        {
+            CheckTrailers(root, tail, front, jpg, other);
+            return;
+        }
+        if (args.Length == 0 || args[0] is "large" or "order")
+        {
+            CheckCoverOrder(root, tail, jpg, other);
+            if (args.Contains("order")) return;
+        }
         if (args.Length == 0 || args[0] is "large" or "formats")
         {
             CheckFormats(root, fixtures, jpg);
@@ -259,24 +326,35 @@ static partial class Check
             CheckRemux(root, Path.Combine(fixtures, "dual.ts"), jpg, args.Contains("recycle"));
             if (args.Length != 0 && args[0] != "large") return;
         }
+        if (args.Length == 1 && args[0] == "ui-avcts")
+        {
+            WindowCheck.Run([], ts: true, disguised: true, lateAvc: true);
+            return;
+        }
+        if (args.Length == 0 || args[0] is "large" or "avcts")
+        {
+            CheckAvcTs(root, jpg);
+            if (args.Contains("avcts")) return;
+        }
         if (args.Length == 0 || args[0] is "large" or "ts")
         {
             CheckTs(root, Path.Combine(fixtures, "dual.ts"));
             if (args.Contains("ts")) return;
         }
-        if (args.Length == 1 && args[0] is "stop-wmv" or "recover-wmv" or "stop-renamedwmv" or "recover-renamedwmv")
+        if (args.Length == 1 && args[0] is "stop-wmv" or "recover-wmv" or "stop-renamedwmv" or "recover-renamedwmv" or "stop-dualwmv" or "recover-dualwmv")
         {
-            InterruptWmv(root, wmv, jpg, other, args[0].StartsWith("stop"), args[0].Contains("renamed"));
+            InterruptWmv(root, wmv, jpg, other, args[0].StartsWith("stop"), args[0].Contains("renamed"), args[0].Contains("dual"));
             return;
         }
-        if (args.Length == 1 && args[0] == "ui-wmv")
+        if (args.Length == 1 && args[0] is "ui-wmv" or "ui-dualwmv")
         {
-            WindowCheck.Run([], wmv: true);
+            WindowCheck.Run([], wmv: true, dual: args[0] == "ui-dualwmv");
             return;
         }
         if (args.Length == 0 || args[0] is "wmv" or "large")
         {
             CheckWmv(root, wmv, jpg, other);
+            CheckAsfIndexes(root, wmv, jpg, other);
             if (args.Contains("wmv")) return;
         }
         if (args.Length == 1 && args[0] != "large")
@@ -284,6 +362,8 @@ static partial class Check
             if (args[0].EndsWith("-renamedmp4")) f = Path.ChangeExtension(f, ".ts");
             byte[] original = args[0].Split('-').Last() switch
             {
+                "digits" => [.. File.ReadAllBytes(tail), .. Digits],
+                "digitsfront" => [.. File.ReadAllBytes(front), .. Digits],
                 "trailer" => [.. File.ReadAllBytes(tail), .. Trailer],
                 "zeros" => [.. File.ReadAllBytes(tail), .. new byte[4096]],
                 "free" => [.. File.ReadAllBytes(front), .. Free, .. ShortTrailer],
@@ -293,7 +373,7 @@ static partial class Check
             if (args[0].StartsWith("stop", StringComparison.Ordinal))
             {
                 File.WriteAllBytes(f, original);
-                double stopAt = args[0] == "stop-free" ? .58 : .78;
+                double stopAt = args[0] is "stop-free" or "stop-digitsfront" ? .58 : .78;
                 Mp4.Save(f, Stamp.Read(f), jpg, p => { if (p == stopAt) Environment.Exit(42); });
             }
             else
